@@ -238,6 +238,11 @@ do relatório**; obra sem print do Ecadnet fica com a célula vazia.
   em diante, **até o nome do cliente** (a linha com o código do titular do cabeçalho; decisão do dono, como na
   maioria das linhas feitas à mão); se o cliente está na página seguinte, ela entra num 2º recorte. No ISWC: o quadro do resultado, de
   "ISWC:" até a divisória antes de "IP Name Number".
+- Relatório **reimpresso** ("Imprimir > Microsoft Print to PDF"; achado em 30/11/2026, caso de 242 obras): o Windows
+  troca os nomes das fontes por "CIDFont+F1…F6" e nem a descrição da fonte diz o que é negrito ou itálico. A contagem
+  do topo funcionava (só olha o texto), mas a tabela dava "não achei obras no relatório". Agora, sem Courier no PDF,
+  o papel de cada fonte sai do que ela escreve: a dos ISWCs é a da linha da obra, a da palavra "ISWC" do cabeçalho é a
+  dos rótulos, e a que mais aparece na coluna NOME é a dos nomes. No caso real: 242 obras, todas até o cliente.
 - Ecadnet são prints de tela: o leitor de texto **do Windows** (Windows.Media.Ocr pelo PowerShell; nada instalado) lê
   o alto do print ampliado 3x. O endereço `.../obras-musicais/<n>` traz o **CÓD. OBRA do relatório**: é a ligação
   principal; depois o ISWC (1 dígito de tolerância) e o título. Print sem a barra azul = continuação (página rolada)

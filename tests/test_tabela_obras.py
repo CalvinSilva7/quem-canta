@@ -10,7 +10,12 @@ from creditos import tabela_obras as t
 AZUL, CINZA, TAREFAS = (0, 94, 255), (230, 230, 230), (238, 238, 238)
 
 
-def _relatorio() -> bytes:
+COURIER = {"rotulo": "Helvetica-Bold", "obra": "Courier-Bold", "corpo": "Courier", "nome": "Courier-Oblique"}
+# Reimpresso ("Microsoft Print to PDF"): as fontes perdem o nome (viram "CIDFont+F2"…); aqui, quatro fontes quaisquer
+REIMPRESSO = {"rotulo": "Helvetica-Bold", "obra": "Times-Roman", "corpo": "Helvetica", "nome": "Times-Italic"}
+
+
+def _relatorio(fontes=COURIER) -> bytes:
     """Duas páginas no jeito do relatório analítico do titular 368368: a 3ª obra começa no pé da 1ª e os nomes
     continuam na 2ª, onde está o cliente."""
     from reportlab.pdfgen import canvas
@@ -19,7 +24,7 @@ def _relatorio() -> bytes:
     folha = canvas.Canvas(saida, pagesize=(595, 842))
 
     def cabecalho():
-        folha.setFont("Helvetica-Bold", 7)
+        folha.setFont(fontes["rotulo"], 7)
         folha.drawString(43, 842 - 105, "TITULAR:")
         folha.drawString(77, 842 - 105, "368368")
         folha.drawString(118, 842 - 105, "FULANO DE TAL")
@@ -27,17 +32,17 @@ def _relatorio() -> bytes:
             folha.drawString(x, 842 - (130 if rotulo not in ("NOME", "PSEUDÔNIMO") else 146), rotulo)
 
     def obra(y, codigo, iswc, titulo):
-        folha.setFont("Courier-Bold", 7)
+        folha.setFont(fontes["obra"], 7)
         folha.drawString(30, 842 - y, codigo)
         folha.drawString(77, 842 - y, iswc)
         folha.drawString(142, 842 - y, titulo)
         folha.drawString(305, 842 - y, "UBC")
 
     def nome(y, texto, codigo="12345"):
-        folha.setFont("Courier", 7)
+        folha.setFont(fontes["corpo"], 7)
         folha.drawString(30, 842 - y, codigo)
         folha.drawString(226, 842 - y, "APELIDO")
-        folha.setFont("Courier-Oblique", 7)
+        folha.setFont(fontes["nome"], 7)
         folha.drawString(80, 842 - y, texto)
 
     cabecalho()
@@ -83,8 +88,10 @@ def _iswc(*obras) -> bytes:
     return saida.getvalue()
 
 
-def test_relatorio_acha_cada_obra_com_os_titulares_mesmo_na_pagina_seguinte():
-    obras = t.obras_do_relatorio(_relatorio())
+@pytest.mark.parametrize("fontes", [COURIER, REIMPRESSO], ids=["original", "reimpresso"])
+def test_relatorio_acha_cada_obra_com_os_titulares_mesmo_na_pagina_seguinte(fontes):
+    """O original (Courier) e o reimpresso como PDF, sem o nome das fontes (achado num caso real em 30/11/2026)."""
+    obras = t.obras_do_relatorio(_relatorio(fontes))
     assert [(o.codigo, o.iswc, o.titulo) for o in obras] == [
         ("111", "T-123.456.789-0", "OBRA UM"), ("222", "", "OBRA SEM ISWC"),
         ("333", "T-000.000.001-0", "OBRA TRES"), ("444", "T-999.999.999-9", "OBRA QUATRO")]
@@ -95,7 +102,7 @@ def test_relatorio_acha_cada_obra_com_os_titulares_mesmo_na_pagina_seguinte():
     assert 170 < tres.trechos[1].bottom < 181  # e para no cliente
     # o recorte começa na coluna do ISWC (sem o código da obra) e não pega o pseudônimo, que não é itálico
     assert um.trechos[0].x0 < 77 and um.trechos[0].x1 < 226
-    imagens = t.recortes_do_relatorio(_relatorio(), tres)
+    imagens = t.recortes_do_relatorio(_relatorio(fontes), tres)
     assert len(imagens) == 2 and all(im.width > 100 and im.height > 20 for im in imagens)
 
 

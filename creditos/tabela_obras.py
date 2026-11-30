@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 import unicodedata
 import zipfile
+from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -96,10 +97,39 @@ def _linhas(palavras, tolerancia=3):
     return [sorted(linha, key=lambda p: p["x0"]) for linha in linhas]
 
 
+def _fontes_do_relatorio_reimpresso(pdf) -> dict | None:
+    """Relatório reimpresso ("Imprimir > Microsoft Print to PDF"): o Windows troca os nomes das fontes por
+    "CIDFont+F1", "F2"… e nem a descrição da fonte diz mais o que é negrito ou itálico. O papel de cada fonte sai então
+    do que ela escreve: a da linha da obra é a dos ISWCs; a dos rótulos, a da palavra "ISWC" do cabeçalho; a dos nomes
+    dos titulares (o itálico do original), a que mais aparece na coluna NOME. Devolve {fonte: nome Courier
+    equivalente} ("Rotulo" para a dos rótulos; as outras viram "Courier"), ou None se o PDF tem Courier (o original)
+    ou se não dá para saber."""
+    palavras = [p for pagina in pdf.pages for p in pagina.extract_words(x_tolerance=1.5, extra_attrs=["fontname"])]
+    if not palavras or any("Courier" in p["fontname"] for p in palavras):
+        return None
+    da_obra = Counter(p["fontname"] for p in palavras if _ISWC.fullmatch(p["text"])).most_common(1)
+    do_rotulo = Counter(p["fontname"] for p in palavras if p["text"] == "ISWC").most_common(1)
+    if not da_obra or not do_rotulo or da_obra[0][0] == do_rotulo[0][0]:
+        return None
+    obra, rotulo = da_obra[0][0], do_rotulo[0][0]
+    x_nome = next((p["x0"] for p in palavras if p["text"] == "NOME" and p["fontname"] == rotulo), None)
+    x_fim = next((p["x0"] for p in palavras if p["text"] == "PSEUDÔNIMO" and p["fontname"] == rotulo), None)
+    if x_nome is None or x_fim is None:
+        return None
+    dos_nomes = Counter(p["fontname"] for p in palavras if x_nome - 4 <= p["x0"] < x_fim - 4
+                        and p["fontname"] not in (obra, rotulo) and re.search(r"[A-Za-z]", p["text"])).most_common(1)
+    if not dos_nomes:
+        return None
+    papeis = {p["fontname"]: "Courier" for p in palavras}
+    papeis.update({obra: "Courier-Bold", dos_nomes[0][0]: "Courier-Oblique", rotulo: "Rotulo"})
+    return papeis
+
+
 def obras_do_relatorio(conteudo: bytes) -> list[ObraDoRelatorio]:
     """As obras do relatório analítico do ECAD com o lugar de cada uma: a linha da obra (código, ISWC e título, em
     negrito) e os nomes dos titulares (em itálico) que vêm embaixo, até o do próprio cliente (o titular do relatório,
-    pelo código dele), como o escritório recorta; se os nomes passam para a página seguinte, ela entra também."""
+    pelo código dele), como o escritório recorta; se os nomes passam para a página seguinte, ela entra também.
+    O relatório reimpresso como PDF, sem os nomes das fontes, também serve (`_fontes_do_relatorio_reimpresso`)."""
     import pdfplumber
 
     obras: list[ObraDoRelatorio] = []
@@ -107,8 +137,12 @@ def obras_do_relatorio(conteudo: bytes) -> list[ObraDoRelatorio]:
     with pdfplumber.open(io.BytesIO(conteudo)) as pdf:
         if _e_da_ubc(pdf):
             return _obras_da_ubc(pdf)
+        papeis = _fontes_do_relatorio_reimpresso(pdf)
         for n, pagina in enumerate(pdf.pages):
             palavras = pagina.extract_words(x_tolerance=1.5, extra_attrs=["fontname"])  # ISWC e título não se juntam
+            if papeis:
+                for p in palavras:
+                    p["fontname"] = papeis.get(p["fontname"], "Courier")
             for p in palavras:
                 if not p["fontname"].startswith("Courier") and p["text"] in ("ISWC", "TÍTULO", "ASS.", "PSEUDÔNIMO", "NOME"):
                     colunas.setdefault(p["text"], p["x0"])
