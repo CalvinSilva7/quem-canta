@@ -1,6 +1,6 @@
 {
-  "versao": "0.5.80",
-  "url": "https://github.com/CalvinSilva7/quem-canta/releases/download/v0.5.80/quem-canta-0.5.80-windows.zip",
-  "sha256": "af3f9e0934abffe1e68a6c274a12bd751ee4c07a8a6c40da81a42ecce787a3ee",
-  "notas": "A aba Tabela de obras volta a ler o relatório analítico reimpresso como PDF (pelo \"Imprimir > Microsoft Print to PDF\"), que dava \"não achei obras no relatório\"."
+  "versao": "0.5.81",
+  "url": "https://github.com/CalvinSilva7/quem-canta/releases/download/v0.5.81/quem-canta-0.5.81-windows.zip",
+  "sha256": "6c265b7b60cf7201b5360046cdaac772e8444aa5c37f5a9ab6003da3024bcd2a",
+  "notas": "Nova aba \"Tabela da Amazon\": a partir da lista da petição e das provas do aplicativo da Amazon Music, o app monta a tabela da petição com o recorte da janela de créditos de cada música."
 }
