@@ -445,6 +445,7 @@ $saida = foreach ($imagem in (Get-Content -LiteralPath $Lista -Encoding UTF8)) {
   ,@(foreach ($l in $resultado.Lines) {
     $r = @($l.Words | ForEach-Object { $_.BoundingRect })
     [pscustomobject]@{ texto = $l.Text; x0 = ($r | ForEach-Object { $_.X } | Measure-Object -Minimum).Minimum
+      x1 = ($r | ForEach-Object { $_.X + $_.Width } | Measure-Object -Maximum).Maximum
       y0 = ($r | ForEach-Object { $_.Y } | Measure-Object -Minimum).Minimum; y1 = ($r | ForEach-Object { $_.Y + $_.Height } | Measure-Object -Maximum).Maximum }
   })
 }

@@ -23,7 +23,9 @@ from creditos.modelo import SITUACOES, Relatorio
 PASTA_DE_DADOS = Path(os.environ.get("QUEMCANTA_DADOS") or Path.home() / "Documents" / "Quem Canta")
 
 TABELA_DE_OBRAS = "Tabela de obras"
-ETAPAS = ["Buscar intérpretes", "Coleta de prints", "Réplica (ECAD)", "Réplica (ISWC)", TABELA_DE_OBRAS]  # as abas do app
+TABELA_DA_AMAZON = "Tabela da Amazon"
+ETAPAS = ["Buscar intérpretes", "Coleta de prints", "Réplica (ECAD)", "Réplica (ISWC)", TABELA_DE_OBRAS,
+          TABELA_DA_AMAZON]  # as abas do app
 
 
 @st.fragment(run_every=1)
@@ -184,6 +186,9 @@ st.caption(
     "abre a página, copia o ISWC e fotografa quando você pede."
     if etapa == ETAPAS[3] else
     "A tabela de obras: o relatório analítico, o ISWC e o Ecadnet de cada obra, lado a lado, no modelo do escritório. "
+    "Tudo é lido só neste computador; o app não acessa site nenhum nesta aba."
+    if etapa == TABELA_DE_OBRAS else
+    "A tabela da Amazon para a petição: cada música da lista com o recorte da janela de créditos do aplicativo. "
     "Tudo é lido só neste computador; o app não acessa site nenhum nesta aba."
 )
 
@@ -816,6 +821,94 @@ def aba_da_tabela():
         st.download_button(f"Baixar {nome_do_word}", st.session_state.tabela_word, file_name=nome_do_word,
                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", key="tabela_baixar")
 
+
+def aba_da_amazon():
+    """A tabela da Amazon a partir da lista da petição e das provas do aplicativo: o app liga cada música aos seus
+    prints, recorta a janela de créditos, mostra para conferir e monta o Word."""
+    from creditos import tabela_amazon as _amazon
+    from creditos.tabela_obras import LeitorIndisponivel
+
+    st.subheader("Tabela da Amazon")
+    st.caption("Uma linha por música da lista da petição, na ordem dela: \"N-Música: TÍTULO\" e \"Interpretada por\" à "
+               "esquerda e, à direita, o recorte da janela \"Créditos\" do aplicativo. A parte \"A confirmar antes de "
+               "usar\" fica de fora.")
+    listas = st.file_uploader("Lista da petição (.docx): a que a coleta gera, ou a própria petição", type=["docx"],
+                              key="amazon_lista")
+    provas = st.file_uploader("Provas da Amazon Music (aplicativo): o Word ou o PDF que a coleta gera",
+                              type=["docx", "pdf", "zip"], key="amazon_provas",
+                              help="Os prints na ordem da lista: para cada música, o menu da faixa e a janela de "
+                              "créditos. Não use as provas da Amazon Music (site): elas não têm a janela de créditos.")
+    chave = (listas.file_id if listas else None, provas.file_id if provas else None)
+    feito = st.session_state.get("amazon")
+    if feito and feito["chave"] != chave:
+        feito = None  # arquivos trocados: a tabela montada antes não vale mais
+    if st.button("Montar a tabela", type="primary", disabled=not (listas and provas), key="amazon_montar"):
+        try:
+            with st.status("Montando a tabela…", expanded=True) as situacao:
+                itens = _amazon.itens_da_lista(listas.getvalue())
+                if not itens:
+                    raise ValueError("não achei músicas na lista da petição (linhas \"N-Música: TÍTULO\")")
+                arquivos = _amazon.prints_das_provas(provas.name, provas.getvalue())
+                if not arquivos:
+                    raise ValueError("não achei prints nas provas enviadas")
+                st.write(f"Lista: {len(itens)} músicas. Provas: {len(arquivos)} prints.")
+                barra = st.progress(0.0, text=f"Lendo os prints (0 de {len(arquivos)})")
+                prints = _amazon.ler_prints(arquivos, lambda feitos, total: barra.progress(
+                    feitos / total, text=f"Lendo os prints ({feitos} de {total})"))
+                linhas, avisos = _amazon.ligar(itens, prints)
+                situacao.update(label="Tabela montada: confira abaixo", state="complete", expanded=False)
+        except LeitorIndisponivel as e:
+            st.error("O leitor de texto do Windows não respondeu, e é com ele que o app acha a janela de créditos em cada "
+                     f"print ({e}). Avise quem cuida do app.")
+            return
+        except Exception as e:  # arquivo de outro formato etc.
+            st.error(f"Não consegui montar a tabela: {type(e).__name__}: {e}")
+            return
+        feito = {"chave": chave, "linhas": linhas, "avisos": avisos}
+        st.session_state.amazon = feito
+        st.session_state.pop("amazon_word", None)
+    if not feito:
+        return
+    linhas = feito["linhas"]
+    for aviso in feito["avisos"]:
+        st.warning(aviso)
+    duvidas = [linha for linha in linhas if linha.titulo_no_menu is False]
+    com_recorte = sum(1 for linha in linhas if linha.recorte)
+    st.markdown(f"**{len(linhas)} músicas na tabela**, {com_recorte} com o recorte e {len(linhas) - com_recorte} sem.")
+    if duvidas:
+        st.warning(f"Em {len(duvidas)} música(s) o app não achou o título no print do menu: confira se o print é da "
+                   "música certa (marcadas com ⚠ abaixo). Pode ser só erro de leitura.")
+    else:
+        st.success("O título de cada música foi achado no print do menu dela: a ligação lista x provas confere.")
+    with st.expander("Conferir música por música", expanded=bool(duvidas or feito["avisos"])):
+        for linha in linhas:
+            colunas = st.columns([3, 3, 4])
+            marca = "⚠ " if linha.titulo_no_menu is False else ""
+            colunas[0].markdown(f"{marca}{linha.item.n}-Música: **{linha.item.obra}**  \nInterpretada por: "
+                                f"{linha.item.interprete}")
+            if linha.recorte:
+                colunas[1].image(linha.recorte, use_container_width=True)
+            else:
+                colunas[1].caption("sem a janela de créditos")
+            if linha.menu:
+                colunas[2].image(linha.menu, use_container_width=True, caption="print do menu")
+    titular = relatorio.pseudonimo_titular or relatorio.nome_titular or "titular"
+    nome_do_word = f"Tabela da Amazon - {titular}.docx"
+    if st.button("Gerar a tabela (Word)", key="amazon_gerar"):
+        conteudo = _amazon.montar_docx(linhas)
+        pasta_do_caso.mkdir(parents=True, exist_ok=True)
+        (pasta_do_caso / nome_do_word).write_bytes(conteudo)
+        st.session_state.amazon_word = conteudo
+        st.success(f"Tabela gerada: `{(pasta_do_caso / nome_do_word).resolve()}`")
+    if st.session_state.get("amazon_word"):
+        st.download_button(f"Baixar {nome_do_word}", st.session_state.amazon_word, file_name=nome_do_word,
+                           mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", key="amazon_baixar")
+
+
+if etapa == TABELA_DA_AMAZON:
+    aba_da_amazon()
+    st.caption(f"Versão {VERSAO} · casos e prints em `{PASTA_DE_DADOS}`")
+    st.stop()
 
 if etapa == TABELA_DE_OBRAS:
     aba_da_tabela()

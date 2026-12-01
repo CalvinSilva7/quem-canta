@@ -8,7 +8,7 @@ em anotações privadas do dono do projeto.
 
 ## 1. O que o app faz
 
-Quatro abas, independentes:
+Seis abas, independentes (as duas últimas, as tabelas da petição, estão nas seções 4.2 e 4.2.1):
 
 1. **Buscar intérpretes.** Entra o relatório do ECAD (PDF, ou planilha com título e compositor). Sai uma planilha
    de duas colunas, obra e intérprete. Em preto, o intérprete de que o app tem certeza; em vermelho, o que ele só
@@ -51,6 +51,7 @@ O app roda no computador de quem usa (Windows, no escritório). Não há servido
 | `creditos/disco.py` | Gravação de cache sem arquivo pela metade; cache ilegível é descartado e lido de novo |
 | `creditos/atualizacao.py`, `empacotar.py`, `versao-publicada.json` | A atualização dos apps instalados |
 | `creditos/replica.py` | Réplica: a janela do navegador do app numa linha própria, o cruzamento lista da petição × relatório, o PDF dos prints |
+| `creditos/tabela_obras.py`, `tabela_amazon.py` | As tabelas da petição: a de obras (relatório, ISWC, Ecadnet) e a da Amazon (lista + recorte da janela de créditos) |
 | `creditos/ecadnet.py`, `iswc.py` | Réplica: endereço e conferência da página no Ecadnet; o Chrome do ISWC, o PDF da página e a junção dos PDFs |
 | `cantor/`, `app.py` | Primeira versão do projeto (achar o cantor de uma planilha). Ainda é usada: `cantor.matching` |
 
@@ -271,6 +272,31 @@ do relatório**; obra sem print do Ecadnet fica com a célula vazia.
   A leitura da lista (`replica.titulos_da_lista`) passou a aceitar também a tabela à mão **sem a coluna do número**
   ("obra / intérprete(s) | link(s)"), que antes dava 0 obras. Testado com uma lista real de 85 obras (85 lidas); o
   filtro, só com dados inventados (sem o relatório e o ISWC daquele caso).
+
+### 4.2.1 Tabela da Amazon (01/12/2026, pedido do dono; publicada na 0.5.81)
+Aba **Tabela da Amazon** (`creditos/tabela_amazon.py`): o quadro que a petição contra a Amazon Music traz depois da
+lista com os links. Duas colunas, A4 em pé, margens de 2 cm, larguras 4811/4812 dxa, borda simples, Bookman Old Style
+10, espaçamento 1,15: à esquerda "N-Música: **TÍTULO**", linha em branco, "Interpretada por: Fulano"; à direita o
+recorte da janela "Créditos" do aplicativo (título, "Compositores" e os nomes), com 5,5 cm de largura. Só isso é
+automatizado (decisão do dono); o logo que a petição põe acima da tabela continua à mão.
+- Entram a **lista da petição** (.docx: a que a coleta gera ou a própria petição; número repetido vale a primeira vez,
+  porque a petição repete os números na tabela de prints; "A confirmar antes de usar" fica de fora) e as **provas do
+  aplicativo** (Word ou PDF da coleta; para na página "A confirmar antes de usar"). O relatório lá em cima só dá o nome
+  do arquivo e a pasta do caso.
+- Cada print é lido pelo leitor do Windows (o mesmo da Tabela de obras, que passou a devolver também onde a linha
+  termina, `x1`). Print de créditos = tem o rótulo "Compositores" (ou letrista, autor…) e não tem itens de menu. O
+  leitor **não lê o título "Créditos"** (negrito branco no fundo escuro): o recorte se apoia no rótulo e acha o título
+  pelos pixels claros acima dele. O leitor às vezes pula o rótulo na tela inteira (4 de 80 no caso real): o print sem
+  menu e sem janela é lido de novo, só o meio da tela, ampliado 2x.
+- Ligação: cada print que não é de créditos (o menu) começa uma música; o de créditos fecha a música em curso. Contagem
+  diferente da lista vira aviso. Conferência: o título da música é procurado no print do menu (a lista de faixas do
+  álbum aparece atrás do menu), ignorando "(Ao Vivo …)". O leitor costuma pular a faixa destacada (a do ▶, na altura
+  do 1º item do menu): essa faixa é lida de novo, ampliada 2x. Sem isso, um 2º caso real dava 2 avisos falsos em 57.
+- Teste com um caso real (Windows, 01/12/2026): petição com 80 músicas, provas com 160 prints. As 80 ligadas, 80
+  recortes, título achado no menu nas 80, leitura em ~1 min. Comparado com a tabela feita à mão: mesmo conteúdo em 75; nas
+  outras 5 a tabela à mão usou o recorte de outra música (nomes de compositor onde o print real diz "Créditos
+  Indisponíveis"). 2º caso real (01/12/2026): lista de 57, provas com 114 prints, as 57 ligadas, título achado nas 57,
+  ~50 s. A tela foi usada pelo dono no Windows com esse 2º caso.
 
 ### 4.3 Desligar no fim da coleta e o registro da coleta (0.5.73, 03/11/2026)
 Pedido do dono: o pessoal deixa o computador ligado à noite para a coleta, e ele tem de desligar sozinho no fim.
