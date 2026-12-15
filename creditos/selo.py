@@ -39,16 +39,23 @@ DO_SELO = "do selo"
 OUTRO_TITULAR = "outro titular"
 VERIFICAR = "verificar manualmente"
 
-DEEZER, APPLE, SPOTIFY = "DEEZER", "APPLE MUSIC", "SPOTIFY"
-PLATAFORMAS = {"deezer": DEEZER, "apple": APPLE, "spotify": SPOTIFY}
-ORDEM = [DEEZER, APPLE, SPOTIFY]  # a da numeração das provas (a mesma da petição: Dz, Ap, Sp)
-SIGLAS = {DEEZER: "Dz", APPLE: "Ap", SPOTIFY: "Sp"}
-NOMES = {DEEZER: "Deezer", APPLE: "Apple Music", SPOTIFY: "Spotify"}
-PASTAS = {DEEZER: "deezer", APPLE: "apple-music", SPOTIFY: "spotify"}
+DEEZER, APPLE, SPOTIFY, TIDAL, AMAZON, YOUTUBE, CLARO = (
+    "DEEZER", "APPLE MUSIC", "SPOTIFY", "TIDAL", "AMAZON MUSIC", "YOUTUBE", "CLARO")
+PLATAFORMAS = {"deezer": DEEZER, "apple": APPLE, "spotify": SPOTIFY, "tidal": TIDAL, "amazon": AMAZON, "youtube": YOUTUBE,
+               "claro": CLARO}
+ORDEM = [DEEZER, APPLE, SPOTIFY, TIDAL, AMAZON, YOUTUBE, CLARO]  # a da numeração das provas
+SIGLAS = {DEEZER: "Dz", APPLE: "Ap", SPOTIFY: "Sp", TIDAL: "Td", AMAZON: "Am", YOUTUBE: "Yt", CLARO: "Cl"}
+NOMES = {DEEZER: "Deezer", APPLE: "Apple Music", SPOTIFY: "Spotify", TIDAL: "Tidal", AMAZON: "Amazon Music",
+         YOUTUBE: "YouTube", CLARO: "Claro Música"}
+PASTAS = {DEEZER: "deezer", APPLE: "apple-music", SPOTIFY: "spotify", TIDAL: "tidal", AMAZON: "amazon-music",
+          YOUTUBE: "youtube", CLARO: "claro"}
 
 BUSCAS_POR_TITULO = 100  # faixas olhadas na busca "artista + título" da Deezer (acha as coletâneas)
 RODADAS_DE_BUSCA = 3  # a busca por título é repetida com os títulos que as coletâneas novas trouxerem
 SPOTIFY_POR_TITULO = 4  # versões abertas no Spotify por título (álbum original, coletâneas, ao vivo)
+AMAZON_POR_TITULO = 4  # o mesmo na Amazon Music (site)
+CLARO_POR_TITULO = 4  # o mesmo na Claro Música
+YOUTUBE_POR_TITULO = 4  # o mesmo no YouTube (os vídeos "Provided to YouTube" da aba Músicas)
 LOJAS_DA_APPLE = ("br", "us")
 ITUNES = "https://itunes.apple.com/"
 
@@ -466,6 +473,363 @@ def fonogramas_do_spotify(spotify, pedido: Pedido, titulos, avisar, fonogramas=N
     return fonogramas
 
 
+# --- Tidal ----------------------------------------------------------------------------
+# A página do álbum (tidal.com/album/<id>) abre sem login e traz, no fim, "(C) 1999 Selo" (visto em 15/12/2026). A
+# busca do site é que não serve: sem login abre em branco, e a do navegador do app recebeu "não sou um robô" no mesmo
+# dia. Por isso as faixas são achadas pela API oficial (chaves do escritório), pelo ISRC que a Deezer dá de cada música
+# do selo. O print é a página do álbum com a prévia da faixa tocando e o "(C)" contornado.
+
+# O menor elemento cujo texto começa por (C)/(P)/©/℗ (a linha do titular); com `contornar`, leva-o à tela e contorna.
+_RODAPE_DO_TIDAL = r"""(contornar) => {
+  const achados = [...document.querySelectorAll('main *, body *')].filter(e => /^\s*(\(C\)|\(P\)|©|℗)/.test(e.textContent || '')
+    && (e.textContent || '').trim().length < 200 && ![...e.children].some(f => /(\(C\)|\(P\)|©|℗)/.test(f.textContent || ''))
+    && !/TIDAL Music AS/.test(e.textContent));
+  const e = achados[0]; if (!e) return '';
+  if (contornar) { e.scrollIntoView({block: 'center'}); e.style.outline = '3px solid #d00000'; e.style.outlineOffset = '2px'; }
+  return e.textContent.trim(); }"""
+# O artista do álbum é a linha logo abaixo do título, no cabeçalho ("Various Artists" numa coletânea).
+_CABECALHO_DO_TIDAL = """() => { const h = document.querySelector('h1, h2'); if (!h) return {album: '', artista: ''};
+  const titulo = h.innerText.trim(); let c = h, linhas = [];
+  for (let i = 0; i < 4 && c.parentElement; i++) { c = c.parentElement;
+    linhas = c.innerText.split(String.fromCharCode(10)).map(l => l.trim()).filter(Boolean);
+    if (linhas.indexOf(titulo) >= 0 && linhas.length > linhas.indexOf(titulo) + 1) break; }
+  const i = linhas.indexOf(titulo);
+  return {album: titulo, artista: i >= 0 && linhas[i + 1] ? linhas[i + 1] : ''}; }"""
+
+
+def faixas_no_tidal(api, fonogramas_da_deezer, avisar) -> list[dict]:
+    """As faixas do Tidal com o ISRC de cada música do selo na Deezer: [{"id", "album", "titulo", "versao", "isrc"}]."""
+    isrcs = list(dict.fromkeys(f.isrc for f in fonogramas_da_deezer if f.isrc and f.situacao == DO_SELO))
+    achadas, vistas = [], set()
+    for n, isrc in enumerate(isrcs, start=1):
+        avisar(f"Tidal: buscando {n}/{len(isrcs)}")
+        for faixa in api.faixas(isrc):
+            if (faixa["album"], faixa["id"]) not in vistas:
+                vistas.add((faixa["album"], faixa["id"]))
+                achadas.append({**faixa, "isrc": isrc})
+    return achadas
+
+
+def ler_no_tidal(navegador, faixa: dict, interprete: str, pasta, pedido: Pedido) -> Fonograma:
+    """Abre o álbum na faixa, lê o "(C)" do fim da página e, se for do selo, toca a prévia e tira o print."""
+    pasta = Path(pasta)
+    arquivo = pasta / "leituras" / f"{faixa['album']}_{faixa['id']}.json"
+    guardada = disco.ler_json(arquivo)
+    if isinstance(guardada, dict) and (not guardada.get("provas") or captura.serve(pasta, guardada["provas"])):
+        return Fonograma(**guardada)
+    pagina = navegador.pagina
+    titulo = f"{faixa['titulo']} ({faixa['versao']})" if faixa.get("versao") else faixa["titulo"]
+    f = Fonograma(TIDAL, titulo, interprete, isrc=faixa.get("isrc", ""), link=f"https://tidal.com/album/{faixa['album']}/track/{faixa['id']}",
+                  link_do_album=f"https://tidal.com/album/{faixa['album']}")
+    navegador.ir(f.link, pausa=(5, 8))
+    linha = pagina.locator(f'[data-test="tracklist-row"][data-track-id="{faixa["id"]}"]').first
+    linha.wait_for(state="attached", timeout=30000)
+    pagina.wait_for_timeout(1500)
+    navegador.clicar_se_houver(nome="Rejeitar|Reject")
+    navegador.conferir(pagina.evaluate("document.body.innerText.slice(0, 1500)"))
+    if f"/album/{faixa['album']}" not in pagina.url:
+        raise RuntimeError(f"a página aberta ({pagina.url}) não é a do álbum {faixa['album']}")
+    cabecalho = pagina.evaluate(_CABECALHO_DO_TIDAL)
+    f.album, f.artista_do_album = cabecalho["album"], cabecalho["artista"]
+    linhas = pagina.locator('[data-test="tracklist-row"]')
+    f.faixas_do_album = linhas.count()
+    numero = re.match(r"\s*(\d+)", linha.inner_text())
+    f.numero = int(numero.group(1)) if numero else 0
+    credito = pagina.evaluate(_RODAPE_DO_TIDAL, False)
+    f.credito, f.ano = credito, ano_de(credito)
+    f.situacao, f.motivo = situacao_pelo_credito(credito, pedido)
+    if f.situacao == DO_SELO:
+        tocando = ""
+        try:
+            linha.scroll_into_view_if_needed()
+            linha.hover()
+            pagina.wait_for_timeout(500)
+            linha.locator('[data-test="play-button"]').first.click(timeout=5000)
+            pagina.wait_for_timeout(3000)
+            pagina.keyboard.press("Escape")  # o convite para criar conta, que aparece por cima
+            pagina.wait_for_timeout(1000)
+            tocando = pagina.locator('[data-test="footer-track-title"]').first.inner_text(timeout=10000).strip()
+        except Exception:
+            pass
+        linha.evaluate(_CONTORNAR)
+        na_tela = pagina.evaluate(_RODAPE_DO_TIDAL, True)
+        pagina.wait_for_timeout(700)
+        exibido = {"titulo": f.titulo, "interprete": f.interprete, "album": f.album, "credito_na_tela": na_tela, "tocando": tocando,
+                   "isrc": f.isrc, "constatacao": f'fim da página do álbum: "{na_tela}"'}
+        f.provas = [captura.capturar(pagina, pasta, f.titulo, f.interprete, "tidal", exibido, "selo")["captura"]]
+        if not normalizar(tocando).startswith(normalizar(faixa["titulo"])):
+            f.motivo = "a prévia da música não tocou no print"
+        try:  # para a prévia, para o som não seguir tocando durante o resto da coleta
+            pagina.locator('[data-test="pause"]').first.click(timeout=2000)
+        except Exception:
+            pass
+    disco.gravar_json(arquivo, asdict(f), indent=1)
+    return f
+
+
+def fonogramas_do_tidal(navegador, pedido: Pedido, faixas, pasta, avisar, fonogramas=None) -> list[Fonograma]:
+    from .navegador import Bloqueio
+
+    fonogramas = [] if fonogramas is None else fonogramas
+    for n, faixa in enumerate(faixas, start=1):
+        avisar(f"Tidal: lendo faixa {n}/{len(faixas)}")
+        try:
+            fonogramas.append(ler_no_tidal(navegador, faixa, pedido.artista, pasta, pedido))
+        except (Bloqueio, captura.PaginaTraduzida):
+            raise
+        except Exception as e:
+            fonogramas.append(Fonograma(TIDAL, faixa["titulo"], pedido.artista, isrc=faixa.get("isrc", ""),
+                                        link=f"https://tidal.com/album/{faixa['album']}/track/{faixa['id']}", situacao=VERIFICAR,
+                                        motivo=f"a faixa não pôde ser lida ({type(e).__name__}: {str(e).splitlines()[0][:120]})"))
+    return fonogramas
+
+
+# --- Amazon Music (site) -------------------------------------------------------------
+# O site (music.amazon.com.br) abre sem login e mostra, no fim da página do álbum, "℗© 2005 Selo" (visto em
+# 15/12/2026). A faixa é achada pela busca de músicas do site; o print é a página do álbum com a música tocando (a
+# prévia, que só toca no Google Chrome) e a linha "℗©" contornada.
+
+# Acha (dentro dos componentes com árvore própria) o menor elemento com o texto "℗"/"©", leva-o à tela e contorna.
+_RODAPE_DA_AMAZON = """(contornar) => { const anda = (raiz) => { let saida = []; for (const e of raiz.querySelectorAll('*')) {
+  saida.push(e); if (e.shadowRoot) saida = saida.concat(anda(e.shadowRoot)); } return saida; };
+  const achados = anda(document).filter(e => /[℗©]/.test(e.textContent || '') && (e.textContent || '').trim().length < 200
+    && ![...e.children].some(f => /[℗©]/.test(f.textContent || '')));
+  const e = achados[achados.length - 1]; if (!e) return '';
+  if (contornar) {
+    // Sem login, a faixa "Ouça Grátis" fica fixa no pé da tela, por cima do fim da página, que não rola mais: uma
+    // folga em branco depois da linha deixa levá-la ao meio da tela (como na Claro Música).
+    if (!document.getElementById('__quemcanta_folga')) { const folga = document.createElement('div');
+      folga.id = '__quemcanta_folga'; folga.style.height = '320px'; e.after(folga); }
+    e.scrollIntoView({block: 'center'}); e.style.outline = '3px solid #d00000'; e.style.outlineOffset = '2px'; }
+  return e.textContent.trim(); }"""
+
+
+def buscar_na_amazon(amazon, pedido: Pedido, titulos, avisar) -> list:
+    """Para cada título, a busca de músicas do site com "artista + título": as versões do artista com o mesmo título
+    (até AMAZON_POR_TITULO), sem repetir faixa."""
+    vistos, fila = set(), []
+    titulos = list(dict.fromkeys(titulos))
+    for n, titulo in enumerate(titulos, start=1):
+        avisar(f"Amazon Music: buscando {n}/{len(titulos)}")
+        abertos = 0
+        for cand in amazon.buscar(f"{pedido.artista} {titulo}"):
+            if cand.faixa in vistos or titulo_base(cand.titulo) != titulo_base(titulo) or not do_artista(cand.interprete, pedido.artista):
+                continue
+            vistos.add(cand.faixa)
+            if abertos < AMAZON_POR_TITULO:
+                abertos += 1
+                fila.append(cand)
+    return fila
+
+
+def ler_na_amazon(amazon, cand, pasta, pedido: Pedido) -> Fonograma:
+    """Abre o álbum da faixa, lê a linha "℗©" do fim da página e, se for do selo, toca a faixa e tira o print."""
+    from .amazon import _LER_ALBUM
+
+    pasta = Path(pasta)
+    arquivo = pasta / "leituras" / f"{cand.faixa}.json"
+    guardada = disco.ler_json(arquivo)
+    if isinstance(guardada, dict) and (not guardada.get("provas") or captura.serve(pasta, guardada["provas"])):
+        return Fonograma(**guardada)
+    nav = amazon.nav
+    pagina = nav.pagina
+    f = Fonograma(AMAZON, cand.titulo, cand.interprete, link=cand.link)
+    pagina.keyboard.press("Escape")
+    nav.ir(cand.link, pausa=(5, 8))
+    try:
+        pagina.wait_for_selector("music-text-row", timeout=25000)
+    except Exception:
+        nav.conferir(pagina.evaluate("document.body.innerText.slice(0, 1500)"))
+        raise RuntimeError("o álbum não carregou as faixas")
+    pagina.wait_for_timeout(2000)
+    nav.conferir(pagina.evaluate("document.body.innerText.slice(0, 1500)"))
+    album = pagina.evaluate(_LER_ALBUM)
+    f.album, f.artista_do_album = album["album"], album["interprete"]
+    faixas = album["faixas"]
+    f.faixas_do_album = len(faixas)
+    f.numero = faixas.index(f"/tracks/{cand.faixa}") + 1 if f"/tracks/{cand.faixa}" in faixas else 0
+    f.link_do_album = cand.link.split("?")[0]
+    credito = pagina.evaluate(_RODAPE_DA_AMAZON, False)
+    f.credito, f.ano = credito, ano_de(credito)
+    f.situacao, f.motivo = situacao_pelo_credito(credito, pedido)
+    if not f.numero:
+        f.situacao, f.motivo = VERIFICAR, "a faixa não aparece na lista do álbum"
+    if f.situacao == DO_SELO:
+        tocador = amazon.tocar(cand, cand.titulo)
+        if not tocador.get("tocando"):
+            pagina.keyboard.press("Escape")  # um aviso do site por cima da página não pode sair no print
+            pagina.wait_for_timeout(500)
+        linha = pagina.locator(f"music-text-row[primary-href='/tracks/{cand.faixa}']").first
+        linha.evaluate(_CONTORNAR)
+        na_tela = pagina.evaluate(_RODAPE_DA_AMAZON, True)
+        pagina.wait_for_timeout(700)
+        exibido = {"titulo": f.titulo, "interprete": f.interprete, "album": f.album, "credito_na_tela": na_tela, "tocador": tocador,
+                   "constatacao": f'fim da página do álbum: "{na_tela}"'}
+        f.provas = [captura.capturar(pagina, pasta, f.titulo, f.interprete, "amazon-music", exibido, "selo")["captura"]]
+        if not tocador.get("tocando"):
+            f.motivo = "a música não tocou no print (" + (tocador.get("motivo") or "sem motivo informado") + ")"
+    disco.gravar_json(arquivo, asdict(f), indent=1)
+    return f
+
+
+def fonogramas_da_amazon(amazon, pedido: Pedido, fila, pasta, avisar, fonogramas=None) -> list[Fonograma]:
+    from .navegador import Bloqueio
+
+    fonogramas = [] if fonogramas is None else fonogramas
+    for n, cand in enumerate(fila, start=1):
+        avisar(f"Amazon Music: lendo faixa {n}/{len(fila)}")
+        try:
+            fonogramas.append(ler_na_amazon(amazon, cand, pasta, pedido))
+        except (Bloqueio, captura.PaginaTraduzida):
+            raise
+        except Exception as e:
+            fonogramas.append(Fonograma(AMAZON, cand.titulo, cand.interprete, link=cand.link, situacao=VERIFICAR,
+                                        motivo=f"a faixa não pôde ser lida ({type(e).__name__}: {str(e).splitlines()[0][:120]})"))
+    return fonogramas
+
+
+# --- Claro Música --------------------------------------------------------------------
+# O cartão "Informações e créditos" da faixa traz o campo "Gravadora" (o selo). O coletor da Claro (`claro.py`) já
+# abre esse cartão e o fotografa; aqui só muda o que se procura nele. O site só mostra o catálogo a quem está logado.
+
+def fonogramas_da_claro(claro, pedido: Pedido, titulos, avisar, fonogramas=None) -> list[Fonograma]:
+    """Para cada título: a lista de músicas da busca pelo título; das versões do artista (até CLARO_POR_TITULO), o
+    cartão de informações. Cada leitura entra em `fonogramas` assim que termina."""
+    fonogramas, vistos, fila = ([] if fonogramas is None else fonogramas), set(), []
+    titulos = list(dict.fromkeys(titulos))
+    for n, titulo in enumerate(titulos, start=1):
+        avisar(f"Claro Música: buscando {n}/{len(titulos)}")
+        abertos = 0
+        for cand in claro.buscar(titulo):
+            if cand.faixa in vistos or titulo_base(cand.titulo) != titulo_base(titulo) or not do_artista(cand.interprete, pedido.artista):
+                continue
+            vistos.add(cand.faixa)
+            if abertos < CLARO_POR_TITULO:
+                abertos += 1
+                fila.append(cand)
+    for n, cand in enumerate(fila, start=1):
+        avisar(f"Claro Música: lendo faixa {n}/{len(fila)}")
+        leitura = claro.ler(cand, cand.titulo)
+        f = Fonograma(CLARO, leitura.titulo or cand.titulo, cand.interprete, leitura.album or cand.nome_do_album, link=cand.link)
+        if leitura.coleta != "ok":
+            f.situacao, f.motivo = VERIFICAR, leitura.erro or "o cartão de informações não pôde ser lido"
+        else:
+            f.credito = f"Gravadora: {leitura.gravadora}" if leitura.gravadora else ""
+            f.ano = ano_de(leitura.ano) or ano_de(leitura.gravadora)
+            f.situacao, f.motivo = situacao_pelo_credito(leitura.gravadora, pedido)
+            f.provas = list(leitura.provas)
+        fonogramas.append(f)
+    return fonogramas
+
+
+# --- YouTube ----------------------------------------------------------------------
+# O YouTube Music não mostra o selo: os créditos dele trazem só quem forneceu os metadados (o distribuidor). O selo
+# está na descrição do vídeo da faixa, no youtube.com, que o distribuidor preenche assim (visto em 15/12/2026):
+#   Provided to YouTube by <distribuidor> / <título> · <artistas> / <álbum> / ℗ 2000 <selo> / Released on: 2000-01-01
+# A faixa é achada pela aba "Músicas" da busca do YouTube Music (são esses vídeos, os "auto-generated").
+
+def interpretar_descricao_do_youtube(texto: str) -> dict:
+    """A descrição de um vídeo "Provided to YouTube" -> {distribuidor, titulo, artistas, album, fonograma, ano,
+    lancamento}. Vídeo de outro tipo (sem "Provided to YouTube"): tudo vazio."""
+    linhas = [l.strip() for l in (texto or "").replace("\r", "").split("\n") if l.strip()]
+    dados = {"distribuidor": "", "titulo": "", "artistas": [], "album": "", "fonograma": "", "ano": "", "lancamento": ""}
+    inicio = next((i for i, l in enumerate(linhas) if l.lower().startswith("provided to youtube by")), None)
+    if inicio is None:
+        return dados
+    dados["distribuidor"] = linhas[inicio][len("provided to youtube by"):].strip()
+    resto = linhas[inicio + 1:]
+    if resto and " · " in resto[0]:
+        partes = [x.strip() for x in resto[0].split(" · ")]
+        dados["titulo"], dados["artistas"] = partes[0], partes[1:]
+        if len(resto) > 1 and not re.match(r"^(℗|\(P\)|©|Released on|Auto-generated)", resto[1], re.I):
+            dados["album"] = resto[1]
+    for linha in resto:
+        if re.match(r"^(℗|\(P\))", linha):
+            dados["fonograma"] = dados["fonograma"] or linha
+        lancado = re.match(r"^Released on:\s*(\d{4}-\d{2}-\d{2})", linha, re.I)
+        if lancado:
+            dados["lancamento"] = lancado.group(1)
+    ano = re.search(r"\b(19|20)\d{2}\b", dados["fonograma"]) or re.match(r"\d{4}", dados["lancamento"])
+    dados["ano"] = ano.group(0) if ano else ""
+    return dados
+
+
+WATCH_DO_YOUTUBE = "https://www.youtube.com/watch?v={}"
+
+
+def ler_no_youtube(navegador, video: str, pasta, pedido: Pedido, esperado) -> Fonograma:
+    """Abre o vídeo no youtube.com, abre a descrição inteira, lê a linha "℗" e, se for do selo, tira o print com o
+    título do vídeo e a descrição à vista (a descrição contornada). A leitura fica guardada em `leituras/`."""
+    pasta = Path(pasta)
+    arquivo = pasta / "leituras" / f"{video}.json"
+    guardada = disco.ler_json(arquivo)
+    if isinstance(guardada, dict) and (not guardada.get("provas") or captura.serve(pasta, guardada["provas"])):
+        return Fonograma(**guardada)
+    pagina = navegador.pagina
+    f = Fonograma(YOUTUBE, esperado.titulo, esperado.interprete, link=WATCH_DO_YOUTUBE.format(video))
+    navegador.ir(f.link, pausa=(5, 8))
+    pagina.wait_for_selector("#description-inline-expander", timeout=30000)
+    pagina.wait_for_timeout(2000)
+    navegador.conferir(pagina.evaluate("document.body.innerText.slice(0, 1500)"))
+    navegador.clicar_se_houver("#description-inline-expander #expand")
+    descricao = pagina.locator("#description-inline-expander").first
+    lido = interpretar_descricao_do_youtube(descricao.inner_text())
+    if not lido["distribuidor"]:
+        f.situacao, f.motivo = VERIFICAR, 'a descrição do vídeo não é a do distribuidor ("Provided to YouTube")'
+    else:
+        f.titulo = lido["titulo"] or f.titulo
+        # A linha "título · nomes" junta intérpretes e compositores: o intérprete é o que a busca mostrou.
+        f.album, f.ano, f.credito = lido["album"], lido["ano"], lido["fonograma"]
+        f.situacao, f.motivo = situacao_pelo_credito(lido["fonograma"], pedido)
+    if f.situacao == DO_SELO:
+        # O título do vídeo no alto da tela, e logo abaixo o canal e a descrição: tudo cabe num print só.
+        pagina.evaluate("""() => { const t = document.querySelector('#above-the-fold #title, h1.ytd-watch-metadata');
+            if (t) window.scrollTo(0, window.scrollY + t.getBoundingClientRect().top - 70); }""")
+        pagina.wait_for_timeout(800)
+        caixa = pagina.locator("ytd-watch-metadata #description").first
+        (caixa if caixa.count() else descricao).evaluate(_CONTORNAR)
+        exibido = {"titulo": f.titulo, "interprete": f.interprete, "album": f.album, "credito_na_tela": f.credito,
+                   "nomes_na_descricao": lido["artistas"], "distribuidor": lido["distribuidor"], "constatacao": f'descrição do vídeo: "{f.credito}"'}
+        f.provas = [captura.capturar(pagina, pasta, f.titulo, f.interprete, "youtube", exibido, "selo")["captura"]]
+    disco.gravar_json(arquivo, asdict(f), indent=1)
+    return f
+
+
+def buscar_no_youtube(ytm, pedido: Pedido, titulos, avisar) -> list:
+    """Para cada título: a busca "artista + título" na aba Músicas do YouTube Music. Devolve os vídeos a ler: as
+    versões do artista com o mesmo título (até YOUTUBE_POR_TITULO por título), sem repetir vídeo."""
+    vistos, fila = set(), []
+    titulos = list(dict.fromkeys(titulos))
+    for n, titulo in enumerate(titulos, start=1):
+        avisar(f"YouTube: buscando {n}/{len(titulos)}")
+        abertos = 0
+        for cand in ytm.buscar(f"{pedido.artista} {titulo}", abas=("Músicas",)):
+            if cand.video in vistos or titulo_base(cand.titulo) != titulo_base(titulo) or not do_artista(cand.interprete, pedido.artista):
+                continue
+            vistos.add(cand.video)
+            if abertos < YOUTUBE_POR_TITULO:
+                abertos += 1
+                fila.append(cand)
+    return fila
+
+
+def fonogramas_do_youtube(navegador, pedido: Pedido, fila, pasta, avisar, fonogramas=None) -> list[Fonograma]:
+    """Lê no youtube.com a descrição de cada vídeo achado. Cada leitura entra em `fonogramas` assim que termina."""
+    from .navegador import Bloqueio
+
+    fonogramas = [] if fonogramas is None else fonogramas
+    for n, cand in enumerate(fila, start=1):
+        avisar(f"YouTube: lendo vídeo {n}/{len(fila)}")
+        try:
+            fonogramas.append(ler_no_youtube(navegador, cand.video, pasta, pedido, cand))
+        except (Bloqueio, captura.PaginaTraduzida):
+            raise
+        except Exception as e:
+            fonogramas.append(Fonograma(YOUTUBE, cand.titulo, cand.interprete, link=WATCH_DO_YOUTUBE.format(cand.video),
+                                        situacao=VERIFICAR, motivo=f"o vídeo não pôde ser lido ({type(e).__name__}: {str(e).splitlines()[0][:120]})"))
+    return fonogramas
+
+
 # --- prints ----------------------------------------------------------------------
 
 _CONTORNAR = """(e) => { e.style.outline = '3px solid #d00000'; e.style.outlineOffset = '2px'; }"""
@@ -646,6 +1010,17 @@ def tirar_prints(fonogramas, navegador, pasta, pedido: Pedido, fotografar, avisa
 
 # --- o fluxo --------------------------------------------------------------------
 
+def completar_pela_deezer(fonogramas) -> None:
+    """Spotify e YouTube não dizem de quem é o álbum: sem isso, uma coletânea passaria por álbum do artista. O mesmo
+    álbum (mesmo nome) lido na Deezer diz se é coletânea e quantas faixas tem."""
+    da_deezer = {normalizar(f.album): f for f in fonogramas if f.plataforma == DEEZER and f.album}
+    for f in fonogramas:
+        igual = da_deezer.get(normalizar(f.album)) if f.plataforma != DEEZER and not f.artista_do_album else None
+        if igual is not None:
+            f.artista_do_album = igual.artista_do_album
+            f.faixas_do_album = f.faixas_do_album or igual.faixas_do_album
+
+
 def numerar(fonogramas) -> None:
     """Numera as provas na ordem da petição: Deezer, Apple Music, Spotify; em cada uma, os álbuns do artista por ano,
     depois as coletâneas, e as músicas na ordem do álbum."""
@@ -663,7 +1038,7 @@ def chave_de_ordem(f: Fonograma):
 
 def estimar_minutos(plataformas) -> int:
     """Uma ordem de grandeza, para um artista com ~15 álbuns e ~150 músicas."""
-    minutos = {"deezer": 25, "apple": 25, "spotify": 60}
+    minutos = {"deezer": 25, "apple": 25, "spotify": 60, "tidal": 60, "amazon": 60, "youtube": 60, "claro": 60}
     return sum(minutos.get(p, 0) for p in plataformas)
 
 
@@ -722,7 +1097,37 @@ def _executar(coleta, pasta, pedidas, avisar, mostrar_navegador, exigir_login_na
             novos, _ = fonogramas_da_deezer(albuns, pedido)
             coleta.fonogramas = [f for f in coleta.fonogramas if f.plataforma != DEEZER] + novos
             da_deezer = novos
-    com_tela = ("spotify" in pedidas and titulos) or ("apple" in pedidas and any(f.plataforma == APPLE for f in coleta.fonogramas))
+    com_tela = (("spotify" in pedidas or "youtube" in pedidas) and titulos) or (
+        "apple" in pedidas and any(f.plataforma == APPLE for f in coleta.fonogramas))
+    faixas_do_tidal = None
+    if "tidal" in pedidas:
+        from .tidal_api import ARQUIVO_DAS_CHAVES, ErroNaAPI, TidalAPI, chaves
+
+        chave = chaves(pasta.parent.parent)
+        if chave is None:
+            coleta.paradas[TIDAL] = "sem as chaves da API do Tidal"
+            coleta.avisos.append(f"Tidal: ficou de fora, sem as chaves da API (o arquivo {ARQUIVO_DAS_CHAVES} na pasta de dados). "
+                                 "A busca do site do Tidal não funciona sem login")
+        else:
+            try:
+                faixas_do_tidal = faixas_no_tidal(TidalAPI(chave, cache=pasta / PASTAS[TIDAL] / "leituras"), da_deezer, avisar)
+            except ErroNaAPI as e:
+                coleta.paradas[TIDAL] = str(e)
+                coleta.avisos.append(f"Tidal: a API não respondeu ({e}); o Tidal fica de fora desta rodada")
+            com_tela = com_tela or bool(faixas_do_tidal)
+    fila_do_youtube, pasta_do_youtube = None, pasta / PASTAS[YOUTUBE]
+    if "youtube" in pedidas and titulos:
+        # A busca roda no YouTube Music, numa janela própria, fechada antes de abrir a outra (o Playwright não aceita
+        # duas ao mesmo tempo na mesma linha); a leitura, no youtube.com.
+        from .ytmusic import Bloqueio as BloqueioNoYouTube, YouTubeMusic
+
+        try:
+            with YouTubeMusic(pasta_do_youtube / "busca", visivel=True, ao_avancar=avisar, escondido=not mostrar_navegador) as ytm:
+                fila_do_youtube = buscar_no_youtube(ytm, pedido, titulos, avisar)
+        except (BloqueioNoYouTube, captura.PaginaTraduzida) as e:
+            coleta.paradas[YOUTUBE] = str(e)
+            coleta.avisos.append(f"YouTube: a busca parou ({e}); o YouTube fica de fora desta rodada")
+        com_tela = com_tela or bool(fila_do_youtube)
     if com_tela:
         with Navegador(visivel=True, ao_avancar=avisar, escondido=not mostrar_navegador) as nav:
             if "spotify" in pedidas and titulos:
@@ -735,10 +1140,58 @@ def _executar(coleta, pasta, pedidas, avisar, mostrar_navegador, exigir_login_na
                 except (Bloqueio, captura.PaginaTraduzida) as e:
                     coleta.paradas[SPOTIFY] = str(e)
                     coleta.avisos.append(f"Spotify: a coleta parou ({e}); o que foi lido até ali fica")
+            if faixas_do_tidal:
+                from .navegador import Bloqueio
+
+                try:
+                    fonogramas_do_tidal(nav, pedido, faixas_do_tidal, pasta / PASTAS[TIDAL], avisar, coleta.fonogramas)
+                    coleta.feitas.append(TIDAL)
+                except (Bloqueio, captura.PaginaTraduzida) as e:
+                    coleta.paradas[TIDAL] = str(e)
+                    coleta.avisos.append(f"Tidal: a coleta parou ({e}); o que foi lido até ali fica")
+            if fila_do_youtube:
+                from .navegador import Bloqueio
+
+                try:
+                    fonogramas_do_youtube(nav, pedido, fila_do_youtube, pasta_do_youtube, avisar, coleta.fonogramas)
+                    coleta.feitas.append(YOUTUBE)
+                except (Bloqueio, captura.PaginaTraduzida) as e:
+                    coleta.paradas[YOUTUBE] = str(e)
+                    coleta.avisos.append(f"YouTube: a coleta parou ({e}); o que foi lido até ali fica")
             if "apple" in pedidas:
                 tirar_prints([f for f in coleta.fonogramas if f.plataforma == APPLE], nav, pasta / "apple-music", pedido,
                              print_na_apple, avisar, "Apple Music", coleta)
                 coleta.feitas.append(APPLE)
+    if "amazon" in pedidas and titulos:
+        # Navegador próprio: a música do site da Amazon só toca no Google Chrome (`toca_musica`).
+        from .amazon import AmazonWeb
+        from .navegador import Bloqueio
+
+        with Navegador(visivel=True, ao_avancar=avisar, escondido=not mostrar_navegador, toca_musica=True) as nav_da_amazon:
+            amazon = AmazonWeb(nav_da_amazon, pasta / PASTAS[AMAZON] / "busca")
+            try:
+                fila = buscar_na_amazon(amazon, pedido, titulos, avisar)
+                fonogramas_da_amazon(amazon, pedido, fila, pasta / PASTAS[AMAZON], avisar, coleta.fonogramas)
+                coleta.feitas.append(AMAZON)
+            except (Bloqueio, captura.PaginaTraduzida) as e:
+                coleta.paradas[AMAZON] = str(e)
+                coleta.avisos.append(f"Amazon Music: a coleta parou ({e}); o que foi lido até ali fica")
+            if not nav_da_amazon.chrome:
+                coleta.avisos.append("Amazon Music: o Google Chrome não está instalado neste computador; os prints saíram sem a "
+                                     "música tocando")
+    if "claro" in pedidas and titulos:
+        # Navegador próprio, com o perfil em que a pessoa fez o login na Claro (como na coleta de prints).
+        from .claro import Claro, SemLogin
+        from .navegador import Bloqueio, PerfilEmUso
+        from .pipeline import perfil_da_claro
+
+        try:
+            with Navegador(visivel=True, ao_avancar=avisar, escondido=not mostrar_navegador, perfil=perfil_da_claro(pasta)) as nav_da_claro:
+                fonogramas_da_claro(Claro(nav_da_claro, pasta / PASTAS[CLARO]), pedido, titulos, avisar, coleta.fonogramas)
+            coleta.feitas.append(CLARO)
+        except (Bloqueio, captura.PaginaTraduzida, SemLogin, PerfilEmUso) as e:
+            coleta.paradas[CLARO] = str(e)
+            coleta.avisos.append(f"Claro Música: a coleta parou ({e}); o que foi lido até ali fica")
     if "deezer" in pedidas and any(f.situacao == DO_SELO for f in da_deezer):
         with Navegador(visivel=True, ao_avancar=avisar, escondido=not mostrar_navegador,
                        perfil=perfil_da_deezer(pasta) if exigir_login_na_deezer else None) as nav_da_deezer:
@@ -748,6 +1201,7 @@ def _executar(coleta, pasta, pedidas, avisar, mostrar_navegador, exigir_login_na
                 return print_na_deezer(nav, f, pasta_, pedido_)
             tirar_prints(da_deezer, nav_da_deezer, pasta / "deezer", pedido, fotografar, avisar, "Deezer", coleta)
         coleta.feitas.append(DEEZER)
+    completar_pela_deezer(coleta.fonogramas)
     numerar(coleta.fonogramas)
     coleta.avisos += conferir_discografia(pedido, coleta.fonogramas)
     sem_print = [f for f in coleta.fonogramas if f.situacao == DO_SELO and not f.provas]
@@ -1130,7 +1584,8 @@ def salvar(coleta: Coleta, pasta_do_caso, parcial=False, agora=None) -> dict:
 class Andamento:
     """A barra de progresso da coleta por selo: as mesmas respostas do `andamento.Andamento` (a tela é a mesma)."""
 
-    ETAPAS = [("deezer", "Deezer", 0.25), ("apple", "Apple Music", 0.2), ("spotify", "Spotify", 0.4), ("prints", "Prints", 0.15)]
+    ETAPAS = [("deezer", "Deezer", 0.25), ("apple", "Apple Music", 0.2), ("tidal", "Tidal", 0.2), ("youtube", "YouTube", 0.4),
+              ("spotify", "Spotify", 0.4), ("amazon", "Amazon Music", 0.4), ("claro", "Claro Música", 0.4), ("prints", "Prints", 0.15)]
     _CONTAGEM = re.compile(r"(\d+)\s*/\s*(\d+)\s*$")
 
     def __init__(self, plataformas, agora=time.monotonic):

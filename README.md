@@ -271,8 +271,8 @@ um diagnóstico que grava o que o aplicativo deixou ver.
 
 Outra aba, **Coleta por selo** (`creditos/selo.py`), serve a outro tipo de caso: o cliente é o artista, e a ação é
 contra o selo que publicou as gravações dele. Sem relatório do ECAD: a partir do nome do artista e do selo, o app acha
-na Deezer, na Apple Music e no Spotify cada música do artista em que a plataforma mostra o selo ("(C)/(P)", "℗" ou
-"Fontes"), tira um print por música e gera a planilha de fonogramas (álbum, ano, faixa, UPC, ISRC, nº da prova) e o
+na Deezer, na Apple Music, no Spotify, no Tidal (com as chaves da API), na Amazon Music, no YouTube e na Claro Música
+(logada) cada música do artista em que a plataforma mostra o selo ("(C)/(P)", "℗", "Fontes" ou "Gravadora"), tira um print por música e gera a planilha de fonogramas (álbum, ano, faixa, UPC, ISRC, nº da prova) e o
 quadro de álbuns da petição.
 
 A barra de progresso e o botão de parar ficam em `creditos/andamento.py`; o print de tela inteira, em `creditos/tela.py`.

@@ -299,7 +299,7 @@ automatizado (decisão do dono); o logo que a petição põe acima da tabela con
   Indisponíveis"). 2º caso real (01/12/2026): lista de 57, provas com 114 prints, as 57 ligadas, título achado nas 57,
   ~50 s. A tela foi usada pelo dono no Windows com esse 2º caso.
 
-### 4.2.2 Coleta por selo (15/12/2026, pedido do dono; publicada na 0.5.82)
+### 4.2.2 Coleta por selo (15/12/2026, pedido do dono; publicada na 0.5.82, as outras quatro plataformas na 0.5.83)
 Aba **Coleta por selo** (`creditos/selo.py`). Outro tipo de caso: o cliente é o **artista** (intérprete), e a ação é
 contra o **selo** que pôs as gravações dele nas plataformas. Não usa o relatório do ECAD (a aba é tratada antes do
 envio do relatório). Entram o artista, o selo como aparece no crédito (mais de um nome com ";"), o código do
@@ -310,8 +310,24 @@ artistas do selo não entram.
 - **Onde o selo aparece:** Deezer, só no rodapé da página do álbum, "(C) 1997 Selo / (P) 1997 Selo"
   (`COPYRIGHT` e `PRODUCER_LINE` no estado da página; a página da faixa e a janela de créditos não mostram). Apple
   Music, no rodapé do álbum, "℗ 1997 Selo" (o campo `copyright` da API do iTunes). Spotify, na janela "Créditos",
-  bloco "Fontes: 2000 Selo". YouTube Music mostra só "Metadados fornecidos por" (o distribuidor); o selo está na
-  descrição do vídeo no youtube.com: fica para depois, com Tidal (precisa das chaves) e Amazon.
+  bloco "Fontes: 2000 Selo". YouTube Music mostra só "Metadados fornecidos por" (o distribuidor): o selo está na
+  descrição do vídeo da faixa no youtube.com ("Provided to YouTube by … / ℗ 2000 Selo"; a linha "Music Publisher" é a
+  editora, não conta). Tidal, no fim da página do álbum, "(C) 1999 Selo". Amazon Music (site, sem login), no fim da
+  página do álbum, "℗© 2005 Selo". Claro Música, no campo "Gravadora" do cartão de informações da faixa (só logado).
+  As quatro entraram na 0.5.83 (15/12/2026).
+- **Como cada uma acha as músicas:** a partir dos títulos que a Deezer mostra com o selo. YouTube: aba "Músicas" da
+  busca do YouTube Music (janela própria, fechada antes de abrir a da leitura: o Playwright não aceita duas na mesma
+  linha), e a descrição lida no youtube.com. Amazon: busca de músicas do site, num navegador à parte (a música só toca
+  no Google Chrome). Claro: busca pelo título, com o perfil logado (como na coleta de prints); sem login a fila para
+  com o aviso. Tidal: **só pela API com as chaves**, pelo ISRC de cada música do selo na Deezer; a busca do site deu
+  "não sou um robô" ao navegador do app em 15/12/2026 (a página do álbum abre normalmente). Sem as chaves, o Tidal fica
+  de fora com aviso.
+- **Prints novos:** YouTube, o título do vídeo, o canal e a descrição contornada. Amazon, o fim da página do álbum
+  com a música tocando; a faixa "Ouça Grátis" fica fixa por cima do fim da página, e uma folga em branco depois da
+  linha "℗©" deixa levá-la ao meio da tela (como na Claro). Tidal, o fim da página do álbum com a prévia tocando.
+  Claro, o print do cartão que a coleta de prints já tirava.
+- Spotify, YouTube e Claro não dizem de quem é o álbum: o mesmo álbum lido na Deezer diz se é coletânea
+  (`completar_pela_deezer`).
 - **Achar as músicas (Deezer):** a lista de álbuns do artista na API **não traz** os álbuns antigos de selo; a
   busca simples não traz as coletâneas. Por isso: discografia + busca pelo nome + busca "artista + título" de cada
   música; depois as coletâneas pela página de cada faixa (o estado traz, em `ISRC.data`, todos os álbuns com a mesma
@@ -334,7 +350,10 @@ artistas do selo não entram.
 - Teste com um caso real (Windows, 15/12/2026, sem login na Deezer): a busca achou na Deezer 12 álbuns do artista com
   184 faixas do selo (o quadro da petição tinha 11 com 159; o 12º estava, segundo a petição, só na Apple dos EUA) e 28
   coletâneas com 33 faixas; na Apple, 11 álbuns e 48 coletâneas. Prints tirados de verdade: 2 na Deezer, 3 na Apple, 8
-  no Spotify. **A coleta inteira não foi rodada** (são horas, por causa do ritmo de uma página a cada 5 a 10 s).
+  no Spotify; na 0.5.83, 7 no YouTube, 2 na Amazon (com Chrome) e 1 no Tidal (faixa achada pela página, sem chaves:
+  **a busca pela API não foi testada**). Claro: só conferido que, sem login, a fila para com o aviso (**a leitura do
+  campo "Gravadora" não foi testada**). **A coleta inteira não foi rodada** (são horas, por causa do ritmo de uma
+  página a cada 5 a 10 s).
 
 ### 4.3 Desligar no fim da coleta e o registro da coleta (0.5.73, 03/11/2026)
 Pedido do dono: o pessoal deixa o computador ligado à noite para a coleta, e ele tem de desligar sozinho no fim.

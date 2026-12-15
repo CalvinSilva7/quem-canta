@@ -161,8 +161,11 @@ def aba_do_selo():
         "coletâneas e para avisar quando o ISRC é do selo mas a tela não mostra o nome dele.")
     discografia = st.file_uploader("Discografia informada pelo cliente (Word, opcional: só para conferir)", type=["docx"],
                                    key="selo_discografia")
-    escolhidas = st.multiselect("Plataformas", list(_selo.PLATAFORMAS), default=list(_selo.PLATAFORMAS),
-                                format_func=lambda p: _selo.NOMES[_selo.PLATAFORMAS[p]], key="selo_plataformas")
+    escolhidas = st.multiselect(
+        "Plataformas", list(_selo.PLATAFORMAS), default=[p for p in _selo.PLATAFORMAS if p != "claro"],
+        format_func=lambda p: _selo.NOMES[_selo.PLATAFORMAS[p]], key="selo_plataformas",
+        help="A Deezer é sempre lida (é dela que saem os títulos procurados nas outras). A Claro Música vem desmarcada: "
+        "só mostra as músicas a quem está logado.")
     if "deezer" in escolhidas:
         st.warning("**Deezer:** os prints são tirados com a conta da Deezer logada (a música toca na hora do print), como "
                    "na coleta de prints. Se ainda não fez, clique uma vez em **Entrar na Deezer**, faça o login na janela e feche-a.")
@@ -174,6 +177,26 @@ def aba_do_selo():
 
         threading.Thread(target=_deezer.entrar, args=(perfil_da_deezer(pasta_do_caso),), daemon=True).start()
         st.info("Janela aberta. Faça o login na Deezer, feche a janela e só então clique em **Coletar**.")
+    if "tidal" in escolhidas:
+        from creditos import tidal_api as _tidal_api
+
+        if _tidal_api.chaves(PASTA_DE_DADOS) is None:
+            st.warning(f"**Tidal sem as chaves da API:** o Tidal fica de fora (a busca do site não funciona sem login). Crie o "
+                       f"arquivo `{_tidal_api.ARQUIVO_DAS_CHAVES}` em `{PASTA_DE_DADOS}` com as linhas TIDAL_CLIENT_ID=... e "
+                       "TIDAL_CLIENT_SECRET=... (as chaves do escritório).")
+    if "amazon" in escolhidas:
+        st.caption("Amazon Music: o site, sem login. A música só toca (para aparecer no print) com o Google Chrome instalado.")
+    if "claro" in escolhidas:
+        st.warning("**Claro Música:** o site só mostra as músicas a quem está logado. Clique uma vez em **Entrar na Claro "
+                   "Música**, faça o login na janela (o app não digita nem guarda senha) e feche-a.")
+        if pasta_do_caso is not None and st.button("Entrar na Claro Música"):
+            import threading
+
+            from creditos import claro as _claro
+            from creditos.pipeline import perfil_da_claro
+
+            threading.Thread(target=_claro.entrar, args=(perfil_da_claro(pasta_do_caso),), daemon=True).start()
+            st.info("Janela aberta. Faça o login na Claro Música, feche a janela e só então clique em **Coletar**.")
     mostrar_navegador = st.checkbox("Mostrar a janela do navegador enquanto coleta", value=False, key="selo_mostrar")
     tela_inteira = st.checkbox("Print de tela inteira, com a barra de endereço e o relógio", value=False, key="selo_tela_inteira")
     desligar = st.checkbox("Desligar o computador quando a coleta terminar", value=False, key="selo_desligar")
