@@ -1,6 +1,6 @@
 {
-  "versao": "0.5.82",
-  "url": "https://github.com/CalvinSilva7/quem-canta/releases/download/v0.5.82/quem-canta-0.5.82-windows.zip",
-  "sha256": "ef641cd2d3076741fd0d28f99845313e5f570509ba3f22f98df25d1021ffba58",
-  "notas": "Nova aba \"Coleta por selo\": a partir do nome do artista e do selo, o app acha na Deezer, na Apple Music e no Spotify cada música do artista creditada ao selo, tira o print de cada uma e gera a planilha de fonogramas e o quadro de álbuns da petição."
+  "versao": "0.5.83",
+  "url": "https://github.com/CalvinSilva7/quem-canta/releases/download/v0.5.83/quem-canta-0.5.83-windows.zip",
+  "sha256": "eb02678d198ccd38b4eed59d48fd95afd6ccfbfb9ff8fa0479b9b9ea7408e73a",
+  "notas": "A aba \"Coleta por selo\" agora também procura a gravadora no Tidal (com as chaves da API), na Amazon Music, no YouTube e na Claro Música (logada), com o print de cada música."
 }
