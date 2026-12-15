@@ -2425,6 +2425,17 @@ def test_spotify_pessoa_com_dois_papeis_nao_corta_a_lista_de_autores():
     assert spotify.autores_e_fornecedor(secoes) == (["Cida Dias", "Zeca Lima"], "Selo Tal")
 
 
+def test_spotify_fontes_em_negrito_menor_tambem_abre_o_bloco():
+    """Visto em 15/12/2026: "Fontes" vem em negrito menor (lido como "texto"), e não como título de bloco. O
+    fornecedor ficava de fora da leitura."""
+    partes = [["secao", "Artista"], ["nome", "Banda do Baile"], ["papel", "Artista Principal"],
+              ["secao", "Composição e letra"], ["nome", "Zeca Lima"], ["papel", "Autores"],
+              ["texto", "Fontes"], ["texto", "2000 Selo Tal"]]
+    secoes = spotify.interpretar_janela(partes)
+    assert secoes["Composição e letra"] == ["Zeca Lima"]
+    assert spotify.autores_e_fornecedor(secoes) == (["Zeca Lima"], "2000 Selo Tal")
+
+
 def test_consulta_enxuta_tira_feat_e_o_e_das_duplas():
     assert pipeline._consulta_enxuta("COISA FEITA Fulano de Tal Feat Beltrano e Sicrano") == "COISA FEITA Fulano de Tal Beltrano Sicrano"
     assert pipeline._consulta_enxuta("COISA FEITA Fulano & Beltrano") == "COISA FEITA Fulano Beltrano"

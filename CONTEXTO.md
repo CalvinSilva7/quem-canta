@@ -52,6 +52,7 @@ O app roda no computador de quem usa (Windows, no escritório). Não há servido
 | `creditos/atualizacao.py`, `empacotar.py`, `versao-publicada.json` | A atualização dos apps instalados |
 | `creditos/replica.py` | Réplica: a janela do navegador do app numa linha própria, o cruzamento lista da petição × relatório, o PDF dos prints |
 | `creditos/tabela_obras.py`, `tabela_amazon.py` | As tabelas da petição: a de obras (relatório, ISWC, Ecadnet) e a da Amazon (lista + recorte da janela de créditos) |
+| `creditos/selo.py` | Coleta por selo: as músicas de um artista creditadas a um selo, os prints, a planilha de fonogramas e o quadro de álbuns |
 | `creditos/ecadnet.py`, `iswc.py` | Réplica: endereço e conferência da página no Ecadnet; o Chrome do ISWC, o PDF da página e a junção dos PDFs |
 | `cantor/`, `app.py` | Primeira versão do projeto (achar o cantor de uma planilha). Ainda é usada: `cantor.matching` |
 
@@ -298,6 +299,43 @@ automatizado (decisão do dono); o logo que a petição põe acima da tabela con
   Indisponíveis"). 2º caso real (01/12/2026): lista de 57, provas com 114 prints, as 57 ligadas, título achado nas 57,
   ~50 s. A tela foi usada pelo dono no Windows com esse 2º caso.
 
+### 4.2.2 Coleta por selo (15/12/2026, pedido do dono; publicada na 0.5.82)
+Aba **Coleta por selo** (`creditos/selo.py`). Outro tipo de caso: o cliente é o **artista** (intérprete), e a ação é
+contra o **selo** que pôs as gravações dele nas plataformas. Não usa o relatório do ECAD (a aba é tratada antes do
+envio do relatório). Entram o artista, o selo como aparece no crédito (mais de um nome com ";"), o código do
+registrante no ISRC (opcional, as 5 primeiras letras) e a discografia informada pelo cliente em Word (opcional, só
+para conferir: linhas com ano). A coleta é **por música** (decisão do dono): cada música do artista com o selo vira
+uma linha e um print, e cada plataforma segue o padrão de print que a coleta de prints já usa. Músicas de outros
+artistas do selo não entram.
+- **Onde o selo aparece:** Deezer, só no rodapé da página do álbum, "(C) 1997 Selo / (P) 1997 Selo"
+  (`COPYRIGHT` e `PRODUCER_LINE` no estado da página; a página da faixa e a janela de créditos não mostram). Apple
+  Music, no rodapé do álbum, "℗ 1997 Selo" (o campo `copyright` da API do iTunes). Spotify, na janela "Créditos",
+  bloco "Fontes: 2000 Selo". YouTube Music mostra só "Metadados fornecidos por" (o distribuidor); o selo está na
+  descrição do vídeo no youtube.com: fica para depois, com Tidal (precisa das chaves) e Amazon.
+- **Achar as músicas (Deezer):** a lista de álbuns do artista na API **não traz** os álbuns antigos de selo; a
+  busca simples não traz as coletâneas. Por isso: discografia + busca pelo nome + busca "artista + título" de cada
+  música; depois as coletâneas pela página de cada faixa (o estado traz, em `ISRC.data`, todos os álbuns com a mesma
+  gravação) e pela busca das outras edições de cada série ("Vol. N"). Álbum cujo endereço devolve outro álbum já lido é
+  descartado sem aviso. As séries de coletânea que a Apple achou e a Deezer não são procuradas de novo na Deezer.
+- **Apple:** API do iTunes (≈20 consultas por minuto: uma a cada 3 s), busca de álbuns no Brasil e nos EUA e busca
+  por música só dos títulos que a Deezer mostra com o selo, uma vez por título. Álbum só na loja dos EUA sai marcado.
+- **Classificação:** "do selo" só com o nome do selo lido no crédito (palavra inteira); outro titular no crédito =
+  "outro titular"; crédito vazio, erro ou música que a plataforma lista mas não deixa tocar ("não disponível no seu
+  país") = "verificar manualmente", com o print, fora das provas numeradas. ISRC do registrante com outro titular na
+  tela vira aviso.
+- **Prints:** Deezer e Apple, a página do álbum com a música tocando (a prévia, na Apple, que toca sem login) e o
+  rodapé do selo contornado; a Deezer usa o perfil logado da coleta de prints. Spotify, a janela "Créditos" (o print
+  que já existia). Print já tirado é reaproveitado (`_prints_do_selo.json` em cada pasta).
+- **Saída:** "Relatório de Fonogramas.xlsx" (abas Fonogramas, Gravações, Álbuns, Avisos, Resumo), "Quadro de
+  álbuns.docx" (copia a formatação do quadro da petição: cabeçalho azul 0070C0 em Bookman Old Style, corpo em Verdana
+  8,5; colunas álbum, ano, faixas, UPC, provas "Dz 01–13 · Ap … · Sp …"; coletâneas em tabela própria) e, por
+  plataforma, a lista da petição e as provas em PDF e Word. Provas numeradas na ordem Deezer, Apple, Spotify; em cada
+  uma, os álbuns do artista por ano e depois as coletâneas.
+- Teste com um caso real (Windows, 15/12/2026, sem login na Deezer): a busca achou na Deezer 12 álbuns do artista com
+  184 faixas do selo (o quadro da petição tinha 11 com 159; o 12º estava, segundo a petição, só na Apple dos EUA) e 28
+  coletâneas com 33 faixas; na Apple, 11 álbuns e 48 coletâneas. Prints tirados de verdade: 2 na Deezer, 3 na Apple, 8
+  no Spotify. **A coleta inteira não foi rodada** (são horas, por causa do ritmo de uma página a cada 5 a 10 s).
+
 ### 4.3 Desligar no fim da coleta e o registro da coleta (0.5.73, 03/11/2026)
 Pedido do dono: o pessoal deixa o computador ligado à noite para a coleta, e ele tem de desligar sozinho no fim.
 `creditos/desligamento.py`, ligado pela caixinha **Desligar o computador quando a coleta terminar** (Coleta de prints).
@@ -540,6 +578,14 @@ Vale ler antes de mexer na plataforma correspondente.
   faixas 2, 13 e 15 tocaram e saíram com o tocador. Em tela inteira, a janela do app tem de ficar na frente: com o
   Chrome da pessoa em uso por cima, o print de tela inteira falhou ("não está à vista"), como em qualquer
   plataforma. Falta: o computador do escritório (tem o Chrome?) e uma coleta completa.
+
+**Spotify, bloco "Fontes" sem leitura (achado em 15/12/2026).** "Fontes" vem em negrito menor, não no estilo dos
+títulos de bloco: o bloco e o fornecedor ("2000 Selo") ficavam de fora, e a coluna de fornecedor do Spotify vinha
+vazia também na coleta de prints. O título "Fontes" agora abre o bloco pelo texto.
+
+**Deezer, faixa sem botão de tocar.** Faixa cinza ("Esta faixa não está disponível para o seu país") não tem o botão
+"Tocar": esperar por ele travava o print por 30 s. Sem login, a Deezer também cobre a página com "Quer ouvir a faixa
+completa?" depois da prévia: o app fecha esse aviso antes do print.
 
 ## 6. O que foi tentado e não funciona
 

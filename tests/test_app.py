@@ -494,7 +494,8 @@ def test_etapa_dos_prints_exige_a_planilha_conferida(tmp_path, monkeypatch):
 
 def test_as_abas_aparecem_antes_de_enviar_qualquer_arquivo(monkeypatch):
     monkeypatch.delenv("QUEMCANTA_DEV", raising=False)
-    abas = [ETAPA_DOS_INTERPRETES, ETAPA_DOS_PRINTS, "Réplica (ECAD)", "Réplica (ISWC)", "Tabela de obras", "Tabela da Amazon"]
+    abas = [ETAPA_DOS_INTERPRETES, ETAPA_DOS_PRINTS, "Réplica (ECAD)", "Réplica (ISWC)", "Tabela de obras", "Tabela da Amazon",
+            "Coleta por selo"]
     at = _tela_de_creditos().run()  # instalação normal: todas as abas, a Tabela de obras também
     assert not at.exception and at.button_group[0].options == abas
     assert at.button_group[0].value == ETAPA_DOS_INTERPRETES and any("planilha de intérpretes" in c.value for c in at.caption)
@@ -669,3 +670,35 @@ def test_prints_da_socinpro_tem_lista_e_pdf_separados_dos_do_ecadnet(tmp_path, m
     assert len(pypdfium2.PdfDocument(str(caso / f"Ecadnet - {titular}.pdf"))) == 1
     _botao(at, "Juntar os prints da UBC em PDF").click().run()
     assert len(pypdfium2.PdfDocument(str(caso / f"UBC - {titular}.pdf"))) == 1
+
+
+def test_coleta_por_selo_roda_sem_relatorio_e_oferece_planilha_e_pacote(tmp_path, monkeypatch):
+    """A aba não usa o relatório do ECAD: preenche artista e selo, coleta (aqui, de mentira) e baixa o resultado."""
+    from creditos import selo
+
+    monkeypatch.setenv("QUEMCANTA_DADOS", str(tmp_path))
+    recebidos = []
+
+    def executar(pedido, pasta, plataformas, ao_avancar=None, mostrar_navegador=True, tela_inteira=False, **_):
+        recebidos.append((pedido, Path(pasta), plataformas))
+        f = selo.Fonograma(selo.SPOTIFY, "Coisa Feita", "Banda do Baile", "Disco Um", "Banda do Baile", "1997", 1,
+                           credito="Fontes: 1997 Selo Xis", situacao=selo.DO_SELO, link="https://x/1", provas=["p"])
+        coleta = selo.Coleta(pedido, [f])
+        selo.numerar(coleta.fonogramas)
+        return coleta
+
+    monkeypatch.setattr(selo, "executar", executar)
+    at = _tela_de_creditos().run()
+    at.button_group[0].set_value("Coleta por selo").run()
+    assert not at.exception and any("selo (gravadora)" in c.value for c in at.caption)
+    assert _botao(at, "Coletar").disabled  # sem artista e selo, não coleta
+    at.text_input(key="selo_artista").set_value("Banda do Baile").run()
+    at.text_input(key="selo_nomes").set_value("Selo Xis").run()
+    at.multiselect(key="selo_plataformas").set_value(["spotify"]).run()
+    _botao(at, "Coletar").click().run()
+    _esperar(at)
+    assert not at.exception
+    pedido, pasta, plataformas = recebidos[0]
+    assert (pedido.artista, pedido.selos, plataformas) == ("Banda do Baile", ["Selo Xis"], ("spotify",))
+    assert pasta.parent.name == "casos" and pasta.parent.parent == tmp_path  # o perfil da Deezer fica ao lado dos casos
+    assert {b.label for b in at.get("download_button")} >= {"Relatório de fonogramas (.xlsx)", "Quadro, listas e provas (.zip)"}

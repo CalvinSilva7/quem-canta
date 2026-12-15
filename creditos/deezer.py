@@ -38,7 +38,7 @@ LINK_DA_FAIXA = "https://www.deezer.com/track/{}"
 NAVEGADOR = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
              "Chrome/126.0 Safari/537.36")
 PAPEIS_DE_AUTOR = ("composer", "author", "lyricist", "writer", "composerlyricist")
-VERSAO_DA_LEITURA = 1  # muda quando muda o que se guarda de cada álbum
+VERSAO_DA_LEITURA = 2  # muda quando muda o que se guarda de cada álbum (2: as linhas de (C) e (P) do álbum, 15/12/2026)
 COTA_EXCEDIDA = 4
 
 
@@ -59,6 +59,8 @@ class Faixa:
     creditos: list[str] = field(default_factory=list)  # compositores e autores, na ordem em que a página traz
     papeis: dict = field(default_factory=dict)  # todos os contribuidores, por papel, como a página publica
     duracao: int = 0
+    numero: int = 0  # a posição na lista do álbum, como a página numera ("3. Título")
+    disco: int = 1
 
     @property
     def link(self) -> str:
@@ -73,6 +75,8 @@ class Album:
     fornecedor: str = ""  # LABEL_NAME
     upc: str = ""
     lancamento: str = ""
+    copyright: str = ""  # "(C) 1997 Selo", como o rodapé da página do álbum mostra
+    produtor: str = ""  # "(P) 1997 Selo": o produtor fonográfico
     faixas_declaradas: int = 0
     faixas: list[Faixa] = field(default_factory=list)
     erro: str = ""  # preenchido = o álbum não pôde ser lido; nada se conclui das faixas
@@ -172,6 +176,17 @@ class Deezer:
             disco.gravar_json(guardadas, buscas)
         return faixas
 
+    def buscar_albuns(self, consulta: str, maximo=100) -> list[dict]:
+        """Álbuns que a busca da Deezer devolve: [{"id", "titulo", "artista"}]. Guardado entre rodadas."""
+        guardadas = self.cache / "_buscas_de_albuns.json" if self.cache else None
+        buscas = disco.ler_json(guardadas, {})
+        if consulta not in buscas:
+            buscas[consulta] = [{"id": str(a.get("id", "")), "titulo": a.get("title", ""), "artista": (a.get("artist") or {}).get("name", "")}
+                                for a in self._paginas("search/album", maximo=maximo, q=consulta)]
+            if guardadas:
+                disco.gravar_json(guardadas, buscas)
+        return buscas[consulta]
+
     def faixas_do_artista(self, artista_id: str, maximo=3) -> list[str]:
         """As faixas mais tocadas do artista (API pública): os identificadores, para chegar ao ISRC."""
         return [str(f["id"]) for f in self._get(API + f"artist/{artista_id}/top", {"limit": maximo}).get("data", []) if f.get("id")]
@@ -183,6 +198,28 @@ class Deezer:
         faixa_id = str(faixa_id)
         if faixa_id not in lidos:
             lidos[faixa_id] = str(self._get(API + f"track/{faixa_id}").get("isrc") or "")
+            if guardados:
+                disco.gravar_json(guardados, lidos)
+        return lidos[faixa_id]
+
+    def albuns_da_gravacao(self, faixa_id: str) -> list[str]:
+        """Os álbuns em que a mesma gravação aparece (o mesmo ISRC), pela lista que a página da música publica no
+        estado dela (chave "ISRC"). É por ela que se acham as coletâneas: a busca da Deezer quase nunca as devolve.
+        Guardado entre rodadas. Falha volta como ErroDeColeta."""
+        guardados = self.cache / "_gravacoes.json" if self.cache else None
+        lidos = disco.ler_json(guardados, {})
+        faixa_id = str(faixa_id)
+        if faixa_id not in lidos:
+            html = self._get(SITE + f"track/{faixa_id}", pagina=True)
+            posicao = html.find("__DZR_APP_STATE__")
+            inicio = html.find("{", posicao) if posicao >= 0 else -1
+            if inicio < 0:
+                raise ErroDeColeta("a página da música não trouxe o estado (__DZR_APP_STATE__)")
+            try:
+                estado, _ = json.JSONDecoder().raw_decode(html, inicio)
+            except ValueError as e:
+                raise ErroDeColeta(f"estado da música ilegível: {e}") from e
+            lidos[faixa_id] = [str(a.get("ALB_ID")) for a in (estado.get("ISRC") or {}).get("data") or [] if a.get("ALB_ID")]
             if guardados:
                 disco.gravar_json(guardados, lidos)
         return lidos[faixa_id]
@@ -233,6 +270,7 @@ def interpretar_pagina(html: str, album_id: str) -> Album:
         id=str(album_id), titulo=dados.get("ALB_TITLE", ""), artista=dados.get("ART_NAME", ""),
         fornecedor=dados.get("LABEL_NAME", ""), upc=str(dados.get("UPC") or ""),
         lancamento=dados.get("ORIGINAL_RELEASE_DATE") or dados.get("PHYSICAL_RELEASE_DATE") or dados.get("DIGITAL_RELEASE_DATE") or "",
+        copyright=dados.get("COPYRIGHT") or "", produtor=dados.get("PRODUCER_LINE") or "",
         faixas_declaradas=int(dados.get("NUMBER_TRACK") or 0),
     )
     for m in musicas.get("data") or []:
@@ -247,6 +285,7 @@ def interpretar_pagina(html: str, album_id: str) -> Album:
         album.faixas.append(Faixa(
             id=str(m.get("SNG_ID", "")), titulo=titulo, interprete=m.get("ART_NAME", "") or album.artista,
             isrc=m.get("ISRC", ""), creditos=autores, papeis=papeis, duracao=int(m.get("DURATION") or 0),
+            numero=int(m.get("TRACK_NUMBER") or 0), disco=int(m.get("DISK_NUMBER") or 1),
         ))
     if len(album.faixas) != album.faixas_declaradas:
         album.aviso = f"CONTAGEM_DIVERGENTE: a página declara {album.faixas_declaradas} faixas e trouxe {len(album.faixas)}"

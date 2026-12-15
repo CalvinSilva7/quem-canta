@@ -80,6 +80,12 @@ def texto_do_registro(tarefa, fim: datetime, versao: str, desligar: bool, deslig
     if andamento.erro_ao_salvar:
         linhas.append(f"Erro ao gravar o resultado: {andamento.erro_ao_salvar}")
     coletas = tarefa.resultado if tarefa.resultado is not None else tarefa.parciais
+    if hasattr(coletas, "fonogramas"):  # coleta por selo: uma coleta só, com as músicas de todas as plataformas
+        from .selo import contagens
+
+        linhas += [f"{item}: {valor}" for item, valor in contagens(coletas)[3:]]
+        linhas += [f"  aviso: {aviso}" for aviso in coletas.avisos]
+        coletas = []
     for coleta in coletas or []:
         linhas.append(f"{coleta.plataforma}: {len(coleta.gravacoes)} gravações lidas"
                       + (f" · parou: {coleta.interrompida}" if coleta.interrompida else ""))

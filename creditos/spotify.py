@@ -90,7 +90,9 @@ def interpretar_janela(partes) -> dict:
         # A página diz o que é título de bloco, nome e papel: não é preciso adivinhar pela ordem. Uma pessoa pode ter
         # mais de um papel ("Autores • Letrista"), e o segundo não abre bloco novo.
         for tipo, texto in partes:
-            if tipo == "secao":
+            # "Fontes" vem em negrito menor, e não no estilo dos outros títulos de bloco (visto em 15/12/2026): sem isso,
+            # o bloco e o fornecedor ("2000 Selo") ficavam de fora da leitura.
+            if tipo == "secao" or normalizar(texto) == SECAO_DE_FONTES:
                 atual = texto
                 secoes.setdefault(atual, [])
             elif atual is None or tipo == "papel":

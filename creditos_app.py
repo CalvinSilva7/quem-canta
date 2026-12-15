@@ -24,8 +24,9 @@ PASTA_DE_DADOS = Path(os.environ.get("QUEMCANTA_DADOS") or Path.home() / "Docume
 
 TABELA_DE_OBRAS = "Tabela de obras"
 TABELA_DA_AMAZON = "Tabela da Amazon"
+COLETA_POR_SELO = "Coleta por selo"
 ETAPAS = ["Buscar intérpretes", "Coleta de prints", "Réplica (ECAD)", "Réplica (ISWC)", TABELA_DE_OBRAS,
-          TABELA_DA_AMAZON]  # as abas do app
+          TABELA_DA_AMAZON, COLETA_POR_SELO]  # as abas do app
 
 
 @st.fragment(run_every=1)
@@ -125,6 +126,93 @@ def mostrar_o_salvo(chave):
         st.warning(f"O resultado não foi salvo sozinho no disco ({estado['erro']}). Use os botões de baixar.")
 
 
+def aba_do_selo():
+    """Coleta por selo (15/12/2026): as músicas de um artista creditadas a um selo, com o print de cada uma."""
+    from creditos import selo as _selo
+    from creditos.pipeline import perfil_da_deezer, texto_da_estimativa
+
+    tarefa = andamento.atual()
+    if tarefa is not None and tarefa.dados.get("tipo") != "selo":
+        st.info("Há uma tarefa em andamento em outra aba. Espere terminar, ou pare por lá, antes da coleta por selo."
+                if tarefa.viva else "Uma tarefa de outra aba terminou: abra a aba dela para ver o resultado.")
+        return
+    if tarefa is not None and not tarefa.viva:
+        andamento.encerrar()
+        guardar_o_salvo(tarefa, "salvo_selo")
+        if tarefa.erro is not None:
+            st.error(f"A coleta não terminou: {type(tarefa.erro).__name__}: {tarefa.erro}")
+        elif tarefa.interrompida:
+            st.warning("Coleta interrompida. O que já foi lido ficou guardado: clique em **Coletar** para continuar de onde parou.")
+        else:
+            st.session_state.selo_resultado = tarefa.andamento.salvo
+        tarefa = None
+    if tarefa is not None:
+        painel_do_andamento()
+        return
+
+    artista = st.text_input("Artista (como aparece nas plataformas)", key="selo_artista")
+    selos = st.text_input(
+        "Selo (gravadora), como aparece no crédito", key="selo_nomes",
+        help='O nome que a plataforma mostra em "(C) 2000 Nome", "℗ 2000 Nome" ou "Fontes: Nome". Mais de um nome: separe '
+        'com ";". Conta só a palavra inteira: "Nome" não pega "Nomes".')
+    registrante = st.text_input(
+        "Código do registrante no ISRC (opcional)", key="selo_registrante", max_chars=5,
+        help="As 5 primeiras letras do ISRC das gravações do selo (país + registrante, ex.: BRXYZ). Serve para achar as "
+        "coletâneas e para avisar quando o ISRC é do selo mas a tela não mostra o nome dele.")
+    discografia = st.file_uploader("Discografia informada pelo cliente (Word, opcional: só para conferir)", type=["docx"],
+                                   key="selo_discografia")
+    escolhidas = st.multiselect("Plataformas", list(_selo.PLATAFORMAS), default=list(_selo.PLATAFORMAS),
+                                format_func=lambda p: _selo.NOMES[_selo.PLATAFORMAS[p]], key="selo_plataformas")
+    if "deezer" in escolhidas:
+        st.warning("**Deezer:** os prints são tirados com a conta da Deezer logada (a música toca na hora do print), como "
+                   "na coleta de prints. Se ainda não fez, clique uma vez em **Entrar na Deezer**, faça o login na janela e feche-a.")
+    pasta_do_caso = PASTA_DE_DADOS / "casos" / slug(f"{artista} - selo {selos}") if artista and selos else None
+    if "deezer" in escolhidas and pasta_do_caso is not None and st.button("Entrar na Deezer"):
+        import threading
+
+        from creditos import deezer as _deezer
+
+        threading.Thread(target=_deezer.entrar, args=(perfil_da_deezer(pasta_do_caso),), daemon=True).start()
+        st.info("Janela aberta. Faça o login na Deezer, feche a janela e só então clique em **Coletar**.")
+    mostrar_navegador = st.checkbox("Mostrar a janela do navegador enquanto coleta", value=False, key="selo_mostrar")
+    tela_inteira = st.checkbox("Print de tela inteira, com a barra de endereço e o relógio", value=False, key="selo_tela_inteira")
+    desligar = st.checkbox("Desligar o computador quando a coleta terminar", value=False, key="selo_desligar")
+    if escolhidas:
+        st.caption(f"Tempo estimado da primeira coleta: {texto_da_estimativa(_selo.estimar_minutos(escolhidas))} "
+                   "(uma nova rodada reaproveita o que já foi lido e fotografado).")
+    pronto = bool(artista.strip() and _selo.dividir_selos(selos) and escolhidas)
+    if st.button("Coletar", type="primary", disabled=not pronto, key="selo_coletar"):
+        pedido = _selo.Pedido(artista.strip(), _selo.dividir_selos(selos), registrante.strip().upper(),
+                              _selo.ler_discografia(discografia.getvalue()) if discografia is not None else [])
+        st.session_state.pop("selo_resultado", None)
+        st.session_state.pop("salvo_selo", None)
+
+        def coletar(avisar, pedido=pedido, pasta=pasta_do_caso):
+            return resultado.rodar_e_salvar(
+                avisar,
+                lambda: _selo.executar(pedido, pasta, tuple(escolhidas), avisar, mostrar_navegador, tela_inteira),
+                lambda coleta, parcial: _selo.salvar(coleta, pasta, parcial))
+
+        tarefa = andamento.iniciar(coletar, _selo.Andamento(escolhidas), desligamento.ao_terminar(VERSAO, desligar),
+                                   tipo="selo", pasta=str(pasta_do_caso))
+        st.rerun()
+    mostrar_o_desligamento()
+    mostrar_o_salvo("salvo_selo")
+    salvo = st.session_state.get("selo_resultado")
+    if salvo:
+        st.subheader("Resultado")
+        botoes = st.columns(2)
+        botoes[0].download_button("Relatório de fonogramas (.xlsx)", salvo["planilha"], "Relatório de Fonogramas.xlsx",
+                                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary")
+        botoes[1].download_button("Quadro, listas e provas (.zip)", salvo["pacote"], "Coleta por selo.zip", "application/zip")
+        st.dataframe(pd.DataFrame(salvo["resumo"], columns=["Item", "Valor"]).astype(str), hide_index=True)
+        if salvo["avisos"]:
+            with st.expander(f"Avisos das provas ({len(salvo['avisos'])})"):
+                for aviso in salvo["avisos"]:
+                    st.write(aviso)
+        st.caption("Os avisos da coleta (discografia, músicas sem print, erros) estão na aba **Avisos** da planilha.")
+
+
 st.set_page_config(page_title="Créditos nas plataformas", layout="wide")
 st.title("Créditos nas plataformas")
 
@@ -169,7 +257,7 @@ else:
 # As duas abas ficam no topo, antes de qualquer coisa: uma só busca intérpretes, a outra faz a coleta de prints.
 em_curso = andamento.atual()
 if em_curso is not None and "etapa" not in st.session_state:  # página recarregada: volta para a aba que está rodando
-    st.session_state.etapa = ETAPAS[0] if em_curso.dados.get("tipo") == "interpretes" else ETAPAS[1]
+    st.session_state.etapa = {"interpretes": ETAPAS[0], "selo": COLETA_POR_SELO}.get(em_curso.dados.get("tipo"), ETAPAS[1])
 st.session_state.setdefault("etapa", ETAPAS[0])
 etapa = st.segmented_control("Aba", ETAPAS, key="etapa", label_visibility="collapsed") or ETAPAS[0]
 st.caption(
@@ -190,7 +278,14 @@ st.caption(
     if etapa == TABELA_DE_OBRAS else
     "A tabela da Amazon para a petição: cada música da lista com o recorte da janela de créditos do aplicativo. "
     "Tudo é lido só neste computador; o app não acessa site nenhum nesta aba."
+    if etapa == TABELA_DA_AMAZON else
+    "As músicas de um artista que as plataformas creditam a um selo (gravadora), com o print de cada uma, a planilha "
+    "de fonogramas e o quadro de álbuns da petição. Não usa o relatório do ECAD."
 )
+
+if etapa == COLETA_POR_SELO:
+    aba_do_selo()
+    st.stop()
 
 arquivo = st.file_uploader(
     "Relatório analítico do ECAD ou da UBC (PDF), ou relatório de obras em planilha (.xlsx ou .csv)", type=["pdf", "xlsx", "csv"]
@@ -211,7 +306,7 @@ if arquivo is not None and st.session_state.get("arquivo_id") != arquivo.file_id
         st.session_state.pop(chave, None)  # relatório novo: o que era do anterior não vale mais
 
 em_curso = andamento.atual()
-if em_curso is not None and st.session_state.get("relatorio") is None:
+if em_curso is not None and st.session_state.get("relatorio") is None and em_curso.dados.get("relatorio") is not None:
     # A página foi recarregada no meio de uma coleta, ou depois que ela terminou sem ninguém olhando: a tela volta a
     # acompanhá-la, ou pega o resultado que ficou esperando.
     st.session_state.relatorio = em_curso.dados["relatorio"]
@@ -283,10 +378,11 @@ if etapa == ETAPAS[0]:
         recolher_busca(tarefa)
         relatorio = st.session_state.relatorio
         tarefa = None
+    aba_da_outra = COLETA_POR_SELO if tarefa is not None and tarefa.dados.get("tipo") == "selo" else ETAPAS[1]
     if de_outra_etapa and not tarefa.viva:
-        st.info("A coleta de prints terminou: abra a aba **Coleta de prints** para ver o resultado.")
+        st.info(f"A tarefa da aba **{aba_da_outra}** terminou: abra essa aba para ver o resultado.")
     elif de_outra_etapa:
-        st.info("Há uma coleta de prints em andamento na outra aba. Espere terminar, ou pare por lá, antes de buscar intérpretes.")
+        st.info(f"Há uma tarefa em andamento na aba **{aba_da_outra}**. Espere terminar, ou pare por lá, antes de buscar intérpretes.")
     elif tarefa is None and st.button("Buscar intérpretes", type="primary"):
         from creditos.classificador import Config
 
@@ -1224,10 +1320,14 @@ with area_da_coleta:
                 st.session_state.saidas = {k: salvo[k] for k in ("planilha", "pacote", "resumo", "avisos")}
 
     tarefa = andamento.atual()
-    de_outra_etapa = tarefa is not None and tarefa.dados.get("tipo") == "interpretes"
+    de_outra_etapa = tarefa is not None and tarefa.dados.get("tipo") != "coleta"
     if de_outra_etapa:
-        st.info("A busca de intérpretes terminou: abra a aba **Buscar intérpretes** para ver o resultado." if not tarefa.viva else
-                "Há uma busca de intérpretes em andamento na outra aba. Espere terminar, ou pare por lá, antes de coletar.")
+        if tarefa.dados.get("tipo") == "interpretes":
+            st.info("A busca de intérpretes terminou: abra a aba **Buscar intérpretes** para ver o resultado." if not tarefa.viva else
+                    "Há uma busca de intérpretes em andamento na outra aba. Espere terminar, ou pare por lá, antes de coletar.")
+        else:
+            st.info(f"A coleta da aba **{COLETA_POR_SELO}** terminou: abra essa aba para ver o resultado." if not tarefa.viva else
+                    f"Há uma coleta em andamento na aba **{COLETA_POR_SELO}**. Espere terminar, ou pare por lá, antes de coletar.")
         tarefa = None
     elif tarefa is not None and not tarefa.viva:
         recolher(tarefa)
