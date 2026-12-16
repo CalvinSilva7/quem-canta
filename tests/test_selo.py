@@ -249,3 +249,99 @@ def test_completar_pela_deezer_marca_a_coletanea_nas_outras_plataformas():
     s.completar_pela_deezer(fonogramas)
     assert fonogramas[1].coletanea and fonogramas[1].faixas_do_album == 14
     assert not fonogramas[2].coletanea  # álbum que a Deezer não tem: fica como estava
+
+
+def test_titulo_com_ou_sem_artigo_no_comeco():
+    """Uma plataforma escreve "O Baile ...", a outra "Baile ...": é a mesma música (16/12/2026)."""
+    assert s.mesmo_titulo("O Coisa Feita", "Coisa Feita")
+    assert s.mesmo_titulo("Coisa Feita", "A Coisa Feita (Ao Vivo)")
+    assert s.mesmo_titulo("Os Bailes", "Bailes")
+    assert not s.mesmo_titulo("Coisa Feita", "Coisa Desfeita")
+    assert not s.mesmo_titulo("Oba Coisa", "Coisa")  # "o" só como palavra
+
+
+def test_amazon_site_novo_busca_sem_album():
+    """O site novo da Amazon (16/12/2026) lista as músicas como "/tracks/<faixa>?do=play", sem o álbum: a faixa
+    é aberta pela página dela, que tem o link do álbum. Link de faixa só vale do site novo."""
+    from creditos import amazon
+
+    itens = [{"titulo": "Coisa Feita", "interprete": "Banda do Baile", "endereco": "/tracks/T2?do=play", "novo": True},
+             {"titulo": "Outra", "interprete": "Banda do Baile", "endereco": "/albums/A1?trackAsin=T1"},
+             {"titulo": "Coisa Feita", "interprete": "Banda do Baile", "endereco": "/tracks/T2?do=play", "novo": True},
+             {"titulo": "Sem Novo", "interprete": "Banda do Baile", "endereco": "/tracks/T3"}]
+    candidatos = amazon.interpretar_resultados(itens)
+    assert [(c.album, c.faixa) for c in candidatos] == [("", "T2"), ("A1", "T1")]
+    assert candidatos[0].link == amazon.SITE + "tracks/T2"
+    assert candidatos[1].link == amazon.SITE + "albums/A1?trackAsin=T1"
+
+
+def test_amazon_busca_vazia_nao_fica_guardada(tmp_path):
+    """A coleta de 15/12/2026 guardou as buscas vazias, e a segunda rodada só repetiu o "nada" em 5 segundos."""
+    from types import SimpleNamespace
+
+    from creditos import amazon
+
+    respostas = iter([[], [{"titulo": "Coisa Feita", "interprete": "Banda do Baile", "endereco": "/albums/A1?trackAsin=T1"}]])
+
+    def evaluate(script, *argumentos):
+        if script == amazon._LER_RESULTADOS:
+            return next(respostas)
+        return False  # _SITE_NOVO: o site antigo
+
+    pagina = SimpleNamespace(evaluate=evaluate, wait_for_selector=lambda *a, **k: None, wait_for_timeout=lambda ms: None)
+    nav = SimpleNamespace(pagina=pagina, ir=lambda url: None, conferir=lambda texto: None)
+    web = amazon.AmazonWeb(nav, tmp_path, layout_novo=True)
+    assert web.buscar("Banda do Baile Coisa Feita") == []
+    assert [c.faixa for c in web.buscar("Banda do Baile Coisa Feita")] == ["T1"]  # buscou de novo
+    assert [c.faixa for c in web.buscar("Banda do Baile Coisa Feita")] == ["T1"]  # e agora vem do que foi guardado
+
+
+def _leitura_do_ytmusic(**campos):
+    from creditos.ytmusic import Leitura
+
+    base = {"video": "V1", "titulo": "Coisa Feita", "interprete": "Banda do Baile", "detalhe": "Baile da Serra • 2007",
+            "tem_item_de_creditos": True, "fornecedor": "2007 Selo Xis", "provas": ["coisa-feita_creditos"]}
+    return Leitura(**{**base, **campos})
+
+
+def test_youtube_music_pelo_fornecedor_dos_metadados():
+    """A janela "Créditos da música" do YouTube Music traz "Metadados de música fornecidos por: 2007 Selo" (foto do
+    dono, 16/12/2026). Sem o item de créditos, ou com erro, é "verificar manualmente", nunca "não é do selo"."""
+    from types import SimpleNamespace
+
+    from creditos.ytmusic import Candidato
+
+    cand = Candidato("V1", "Coisa Feita", "Banda do Baile")
+
+    def ler(leitura):
+        return s.ler_no_ytmusic(SimpleNamespace(ler=lambda video, obra, esperado: leitura), cand, PEDIDO)
+
+    f = ler(_leitura_do_ytmusic())
+    assert (f.plataforma, f.situacao, f.credito, f.album, f.ano, f.provas) == (
+        s.YTMUSIC, s.DO_SELO, "2007 Selo Xis", "Baile da Serra", "2007", ["coisa-feita_creditos"])
+    assert f.link == "https://music.youtube.com/watch?v=V1"
+    f = ler(_leitura_do_ytmusic(fornecedor="Distribuidora Tal"))
+    assert (f.situacao, f.provas) == (s.OUTRO_TITULAR, [])
+    f = ler(_leitura_do_ytmusic(tem_item_de_creditos=False, fornecedor=""))
+    assert f.situacao == s.VERIFICAR and "Créditos" in f.motivo and not f.provas
+    f = ler(_leitura_do_ytmusic(coleta="erro", erro="o menu não abriu", tem_item_de_creditos=False))
+    assert f.situacao == s.VERIFICAR and "o menu não abriu" in f.motivo
+
+
+def test_youtube_music_entra_na_numeracao_depois_do_youtube():
+    fs = [s.Fonograma(s.YTMUSIC, "Coisa Feita", "Banda do Baile", situacao=s.DO_SELO, provas=["p1"]),
+          s.Fonograma(s.YOUTUBE, "Coisa Feita", "Banda do Baile", situacao=s.DO_SELO, provas=["p2"])]
+    s.numerar(fs)
+    assert [f.sigla for f in fs] == ["Ym 02", "Yt 01"]
+
+
+def test_andamento_segue_a_ordem_da_coleta():
+    """Os prints da Apple saem no meio da coleta: a barra não pode pular para "Prints" com a Amazon na fila."""
+    andamento = s.Andamento(["deezer", "apple", "ytmusic", "amazon"], agora=lambda: 0.0)
+    andamento("Apple Music: print 1/3")
+    andamento("YouTube: buscando 1/2")  # só o YouTube Music pedido: a busca conta para ele
+    assert andamento.retrato()["nome"] == "YouTube Music"
+    andamento("Amazon Music: lendo faixa 1/4")
+    assert andamento.retrato()["nome"] == "Amazon Music"
+    andamento("Deezer: print 1/9")
+    assert andamento.retrato()["nome"] == "Prints"

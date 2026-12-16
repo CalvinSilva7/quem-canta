@@ -186,6 +186,9 @@ def aba_do_selo():
                        "TIDAL_CLIENT_SECRET=... (as chaves do escritório).")
     if "amazon" in escolhidas:
         st.caption("Amazon Music: o site, sem login. A música só toca (para aparecer no print) com o Google Chrome instalado.")
+    if "ytmusic" in escolhidas:
+        st.caption("YouTube Music: a janela \"Créditos da música\" (\"Metadados de música fornecidos por\"). Música sem o "
+                   "item de créditos fica para verificar manualmente.")
     if "claro" in escolhidas:
         st.warning("**Claro Música:** o site só mostra as músicas a quem está logado. Clique uma vez em **Entrar na Claro "
                    "Música**, faça o login na janela (o app não digita nem guarda senha) e feche-a.")

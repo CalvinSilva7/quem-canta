@@ -17,6 +17,8 @@ Onde cada plataforma mostra o selo, e o print que prova (o mesmo padrão das out
   com a prévia dela tocando e o rodapé contornado. A loja dos Estados Unidos também é consultada: há álbum que só
   existe lá.
 - Spotify: na janela "Créditos" de cada música, seção "Fontes". O print é a janela, como na coleta de prints.
+- Tidal, Amazon Music (site, nas duas versões dele), YouTube (a descrição do vídeo), YouTube Music (a janela
+  "Créditos da música", "Metadados de música fornecidos por") e Claro Música: ver o trecho de cada uma abaixo.
 
 Regras de sempre: o selo só é afirmado com a tela lida (o print tem de mostrar o selo); erro, bloqueio ou dúvida
 viram "verificar manualmente"; ao ser bloqueado, a fila daquela plataforma para e o que foi lido fica.
@@ -39,16 +41,16 @@ DO_SELO = "do selo"
 OUTRO_TITULAR = "outro titular"
 VERIFICAR = "verificar manualmente"
 
-DEEZER, APPLE, SPOTIFY, TIDAL, AMAZON, YOUTUBE, CLARO = (
-    "DEEZER", "APPLE MUSIC", "SPOTIFY", "TIDAL", "AMAZON MUSIC", "YOUTUBE", "CLARO")
+DEEZER, APPLE, SPOTIFY, TIDAL, AMAZON, YOUTUBE, YTMUSIC, CLARO = (
+    "DEEZER", "APPLE MUSIC", "SPOTIFY", "TIDAL", "AMAZON MUSIC", "YOUTUBE", "YOUTUBE MUSIC", "CLARO")
 PLATAFORMAS = {"deezer": DEEZER, "apple": APPLE, "spotify": SPOTIFY, "tidal": TIDAL, "amazon": AMAZON, "youtube": YOUTUBE,
-               "claro": CLARO}
-ORDEM = [DEEZER, APPLE, SPOTIFY, TIDAL, AMAZON, YOUTUBE, CLARO]  # a da numeração das provas
-SIGLAS = {DEEZER: "Dz", APPLE: "Ap", SPOTIFY: "Sp", TIDAL: "Td", AMAZON: "Am", YOUTUBE: "Yt", CLARO: "Cl"}
+               "ytmusic": YTMUSIC, "claro": CLARO}
+ORDEM = [DEEZER, APPLE, SPOTIFY, TIDAL, AMAZON, YOUTUBE, YTMUSIC, CLARO]  # a da numeração das provas
+SIGLAS = {DEEZER: "Dz", APPLE: "Ap", SPOTIFY: "Sp", TIDAL: "Td", AMAZON: "Am", YOUTUBE: "Yt", YTMUSIC: "Ym", CLARO: "Cl"}
 NOMES = {DEEZER: "Deezer", APPLE: "Apple Music", SPOTIFY: "Spotify", TIDAL: "Tidal", AMAZON: "Amazon Music",
-         YOUTUBE: "YouTube", CLARO: "Claro Música"}
+         YOUTUBE: "YouTube", YTMUSIC: "YouTube Music", CLARO: "Claro Música"}
 PASTAS = {DEEZER: "deezer", APPLE: "apple-music", SPOTIFY: "spotify", TIDAL: "tidal", AMAZON: "amazon-music",
-          YOUTUBE: "youtube", CLARO: "claro"}
+          YOUTUBE: "youtube", YTMUSIC: "youtube-music", CLARO: "claro"}
 
 BUSCAS_POR_TITULO = 100  # faixas olhadas na busca "artista + título" da Deezer (acha as coletâneas)
 RODADAS_DE_BUSCA = 3  # a busca por título é repetida com os títulos que as coletâneas novas trouxerem
@@ -150,6 +152,16 @@ def titulo_base(titulo: str) -> str:
     from .classificador import _titulo_base
 
     return _titulo_base(titulo)
+
+
+_ARTIGO_INICIAL = re.compile(r"^(o|a|os|as|the) ")
+
+
+def mesmo_titulo(a: str, b: str) -> bool:
+    """O mesmo título de música, com ou sem o artigo no começo ("O Baile da Serra" e "Baile da Serra": uma
+    plataforma escreve com, a outra sem)."""
+    a, b = titulo_base(a), titulo_base(b)
+    return a == b or (bool(a) and _ARTIGO_INICIAL.sub("", a) == _ARTIGO_INICIAL.sub("", b))
 
 
 def ano_de(data: str) -> str:
@@ -453,7 +465,7 @@ def fonogramas_do_spotify(spotify, pedido: Pedido, titulos, avisar, fonogramas=N
             achados += spotify.buscar(q)
         abertos = 0
         for cand in achados:
-            if cand.faixa in vistos or titulo_base(cand.titulo) != titulo_base(titulo) or not do_artista(cand.interprete, pedido.artista):
+            if cand.faixa in vistos or not mesmo_titulo(cand.titulo, titulo) or not do_artista(cand.interprete, pedido.artista):
                 continue
             vistos.add(cand.faixa)
             if abertos < SPOTIFY_POR_TITULO:
@@ -613,7 +625,7 @@ def buscar_na_amazon(amazon, pedido: Pedido, titulos, avisar) -> list:
         avisar(f"Amazon Music: buscando {n}/{len(titulos)}")
         abertos = 0
         for cand in amazon.buscar(f"{pedido.artista} {titulo}"):
-            if cand.faixa in vistos or titulo_base(cand.titulo) != titulo_base(titulo) or not do_artista(cand.interprete, pedido.artista):
+            if cand.faixa in vistos or not mesmo_titulo(cand.titulo, titulo) or not do_artista(cand.interprete, pedido.artista):
                 continue
             vistos.add(cand.faixa)
             if abertos < AMAZON_POR_TITULO:
@@ -623,48 +635,35 @@ def buscar_na_amazon(amazon, pedido: Pedido, titulos, avisar) -> list:
 
 
 def ler_na_amazon(amazon, cand, pasta, pedido: Pedido) -> Fonograma:
-    """Abre o álbum da faixa, lê a linha "℗©" do fim da página e, se for do selo, toca a faixa e tira o print."""
-    from .amazon import _LER_ALBUM
-
+    """Abre o álbum da faixa, lê a linha "℗©" do fim da página e, se for do selo, toca a faixa e tira o print. Vale
+    nas duas versões do site (ver `amazon._SITE_NOVO`)."""
     pasta = Path(pasta)
     arquivo = pasta / "leituras" / f"{cand.faixa}.json"
     guardada = disco.ler_json(arquivo)
     if isinstance(guardada, dict) and (not guardada.get("provas") or captura.serve(pasta, guardada["provas"])):
         return Fonograma(**guardada)
-    nav = amazon.nav
-    pagina = nav.pagina
+    pagina = amazon.nav.pagina
     f = Fonograma(AMAZON, cand.titulo, cand.interprete, link=cand.link)
     pagina.keyboard.press("Escape")
-    nav.ir(cand.link, pausa=(5, 8))
-    try:
-        pagina.wait_for_selector("music-text-row", timeout=25000)
-    except Exception:
-        nav.conferir(pagina.evaluate("document.body.innerText.slice(0, 1500)"))
-        raise RuntimeError("o álbum não carregou as faixas")
-    pagina.wait_for_timeout(2000)
-    nav.conferir(pagina.evaluate("document.body.innerText.slice(0, 1500)"))
-    album = pagina.evaluate(_LER_ALBUM)
+    album = amazon.abrir_album(cand)
     f.album, f.artista_do_album = album["album"], album["interprete"]
-    faixas = album["faixas"]
-    f.faixas_do_album = len(faixas)
-    f.numero = faixas.index(f"/tracks/{cand.faixa}") + 1 if f"/tracks/{cand.faixa}" in faixas else 0
-    f.link_do_album = cand.link.split("?")[0]
+    f.faixas_do_album, f.numero, f.link_do_album = album["faixas_do_album"], album["numero"], album["link_do_album"]
+    f.link = f"{album['link_do_album']}?trackAsin={cand.faixa}"
     credito = pagina.evaluate(_RODAPE_DA_AMAZON, False)
     f.credito, f.ano = credito, ano_de(credito)
     f.situacao, f.motivo = situacao_pelo_credito(credito, pedido)
     if not f.numero:
-        f.situacao, f.motivo = VERIFICAR, "a faixa não aparece na lista do álbum"
+        f.situacao, f.motivo = VERIFICAR, album["motivo"] or "a faixa não aparece na lista do álbum"
     if f.situacao == DO_SELO:
-        tocador = amazon.tocar(cand, cand.titulo)
+        tocador = (amazon.tocar_no_site_novo(f.numero, cand.titulo) if album["novo"] else amazon.tocar(cand, cand.titulo))
         if not tocador.get("tocando"):
             pagina.keyboard.press("Escape")  # um aviso do site por cima da página não pode sair no print
             pagina.wait_for_timeout(500)
-        linha = pagina.locator(f"music-text-row[primary-href='/tracks/{cand.faixa}']").first
-        linha.evaluate(_CONTORNAR)
+        amazon.linha_da_faixa(cand, f.numero, album["novo"]).evaluate(_CONTORNAR)
         na_tela = pagina.evaluate(_RODAPE_DA_AMAZON, True)
         pagina.wait_for_timeout(700)
         exibido = {"titulo": f.titulo, "interprete": f.interprete, "album": f.album, "credito_na_tela": na_tela, "tocador": tocador,
-                   "constatacao": f'fim da página do álbum: "{na_tela}"'}
+                   "versao_do_site": "nova" if album["novo"] else "antiga", "constatacao": f'fim da página do álbum: "{na_tela}"'}
         f.provas = [captura.capturar(pagina, pasta, f.titulo, f.interprete, "amazon-music", exibido, "selo")["captura"]]
         if not tocador.get("tocando"):
             f.motivo = "a música não tocou no print (" + (tocador.get("motivo") or "sem motivo informado") + ")"
@@ -701,7 +700,7 @@ def fonogramas_da_claro(claro, pedido: Pedido, titulos, avisar, fonogramas=None)
         avisar(f"Claro Música: buscando {n}/{len(titulos)}")
         abertos = 0
         for cand in claro.buscar(titulo):
-            if cand.faixa in vistos or titulo_base(cand.titulo) != titulo_base(titulo) or not do_artista(cand.interprete, pedido.artista):
+            if cand.faixa in vistos or not mesmo_titulo(cand.titulo, titulo) or not do_artista(cand.interprete, pedido.artista):
                 continue
             vistos.add(cand.faixa)
             if abertos < CLARO_POR_TITULO:
@@ -804,7 +803,7 @@ def buscar_no_youtube(ytm, pedido: Pedido, titulos, avisar) -> list:
         avisar(f"YouTube: buscando {n}/{len(titulos)}")
         abertos = 0
         for cand in ytm.buscar(f"{pedido.artista} {titulo}", abas=("Músicas",)):
-            if cand.video in vistos or titulo_base(cand.titulo) != titulo_base(titulo) or not do_artista(cand.interprete, pedido.artista):
+            if cand.video in vistos or not mesmo_titulo(cand.titulo, titulo) or not do_artista(cand.interprete, pedido.artista):
                 continue
             vistos.add(cand.video)
             if abertos < YOUTUBE_POR_TITULO:
@@ -827,6 +826,45 @@ def fonogramas_do_youtube(navegador, pedido: Pedido, fila, pasta, avisar, fonogr
         except Exception as e:
             fonogramas.append(Fonograma(YOUTUBE, cand.titulo, cand.interprete, link=WATCH_DO_YOUTUBE.format(cand.video),
                                         situacao=VERIFICAR, motivo=f"o vídeo não pôde ser lido ({type(e).__name__}: {str(e).splitlines()[0][:120]})"))
+    return fonogramas
+
+
+# --- YouTube Music ------------------------------------------------------------------
+# Quando a música tem o item "Créditos" no menu, a janela "Créditos da música" do YouTube Music traz "Metadados de
+# música fornecidos por: 2007 Selo" (visto em 16/12/2026, foto do dono). É a mesma leitura da coleta de prints
+# (`ytmusic.YouTubeMusic.ler`, o print da janela de créditos); aqui só muda o que se procura nela. Os vídeos são os
+# mesmos que a busca do YouTube achou (aba "Músicas" do YouTube Music).
+
+def _album_e_ano_do_ytmusic(detalhe: str) -> tuple[str, str]:
+    """"Álbum • 2007" (a linha do tocador, sem o artista) -> ("Álbum", "2007")."""
+    partes = [p.strip() for p in str(detalhe or "").split("•") if p.strip()]
+    ano = next((p for p in reversed(partes) if re.fullmatch(r"(19|20)\d\d", p)), "")
+    return (" • ".join(p for p in partes if p != ano), ano)
+
+
+def ler_no_ytmusic(ytm, cand, pedido: Pedido) -> Fonograma:
+    """Lê no YouTube Music a janela de créditos do vídeo achado e classifica pelo "Metadados ... fornecidos por"."""
+    leitura = ytm.ler(cand.video, cand.titulo, cand)
+    f = Fonograma(YTMUSIC, leitura.titulo or cand.titulo, cand.interprete, link=leitura.link)
+    f.album, f.ano = _album_e_ano_do_ytmusic(leitura.detalhe)
+    if leitura.coleta != "ok":
+        f.situacao, f.motivo = VERIFICAR, f"a música não pôde ser lida ({leitura.erro or leitura.coleta})"
+    elif not leitura.tem_item_de_creditos:
+        f.situacao, f.motivo = VERIFICAR, 'o YouTube Music não mostra os créditos desta música (o menu não tem "Créditos")'
+    else:
+        f.credito = leitura.fornecedor
+        f.situacao, f.motivo = situacao_pelo_credito(leitura.fornecedor, pedido)
+        if f.situacao == DO_SELO:
+            f.provas = list(leitura.provas)
+    return f
+
+
+def fonogramas_do_ytmusic(ytm, pedido: Pedido, fila, avisar, fonogramas=None) -> list[Fonograma]:
+    """Cada vídeo achado, no YouTube Music. Bloqueio e página traduzida param a fila (o que foi lido fica)."""
+    fonogramas = [] if fonogramas is None else fonogramas
+    for n, cand in enumerate(fila, start=1):
+        avisar(f"YouTube Music: lendo música {n}/{len(fila)}")
+        fonogramas.append(ler_no_ytmusic(ytm, cand, pedido))
     return fonogramas
 
 
@@ -1038,7 +1076,7 @@ def chave_de_ordem(f: Fonograma):
 
 def estimar_minutos(plataformas) -> int:
     """Uma ordem de grandeza, para um artista com ~15 álbuns e ~150 músicas."""
-    minutos = {"deezer": 25, "apple": 25, "spotify": 60, "tidal": 60, "amazon": 60, "youtube": 60, "claro": 60}
+    minutos = {"deezer": 25, "apple": 25, "spotify": 60, "tidal": 60, "amazon": 60, "youtube": 60, "ytmusic": 60, "claro": 60}
     return sum(minutos.get(p, 0) for p in plataformas)
 
 
@@ -1116,17 +1154,30 @@ def _executar(coleta, pasta, pedidas, avisar, mostrar_navegador, exigir_login_na
                 coleta.avisos.append(f"Tidal: a API não respondeu ({e}); o Tidal fica de fora desta rodada")
             com_tela = com_tela or bool(faixas_do_tidal)
     fila_do_youtube, pasta_do_youtube = None, pasta / PASTAS[YOUTUBE]
-    if "youtube" in pedidas and titulos:
+    if ("youtube" in pedidas or "ytmusic" in pedidas) and titulos:
         # A busca roda no YouTube Music, numa janela própria, fechada antes de abrir a outra (o Playwright não aceita
-        # duas ao mesmo tempo na mesma linha); a leitura, no youtube.com.
+        # duas ao mesmo tempo na mesma linha); a leitura, no youtube.com (a descrição) e no YouTube Music (os créditos).
         from .ytmusic import Bloqueio as BloqueioNoYouTube, YouTubeMusic
 
         try:
             with YouTubeMusic(pasta_do_youtube / "busca", visivel=True, ao_avancar=avisar, escondido=not mostrar_navegador) as ytm:
                 fila_do_youtube = buscar_no_youtube(ytm, pedido, titulos, avisar)
         except (BloqueioNoYouTube, captura.PaginaTraduzida) as e:
-            coleta.paradas[YOUTUBE] = str(e)
-            coleta.avisos.append(f"YouTube: a busca parou ({e}); o YouTube fica de fora desta rodada")
+            for chave in ("youtube", "ytmusic"):
+                if chave in pedidas:
+                    nome = NOMES[PLATAFORMAS[chave]]
+                    coleta.paradas[PLATAFORMAS[chave]] = str(e)
+                    coleta.avisos.append(f"{nome}: a busca parou ({e}); o {nome} fica de fora desta rodada")
+        if "ytmusic" in pedidas and fila_do_youtube:
+            try:
+                with YouTubeMusic(pasta / PASTAS[YTMUSIC], visivel=True, ao_avancar=avisar, escondido=not mostrar_navegador) as ytm:
+                    fonogramas_do_ytmusic(ytm, pedido, fila_do_youtube, avisar, coleta.fonogramas)
+                coleta.feitas.append(YTMUSIC)
+            except (BloqueioNoYouTube, captura.PaginaTraduzida) as e:
+                coleta.paradas[YTMUSIC] = str(e)
+                coleta.avisos.append(f"YouTube Music: a coleta parou ({e}); o que foi lido até ali fica")
+        if "youtube" not in pedidas:
+            fila_do_youtube = None  # só o YouTube Music: o youtube.com não é aberto
         com_tela = com_tela or bool(fila_do_youtube)
     if com_tela:
         with Navegador(visivel=True, ao_avancar=avisar, escondido=not mostrar_navegador) as nav:
@@ -1168,15 +1219,20 @@ def _executar(coleta, pasta, pedidas, avisar, mostrar_navegador, exigir_login_na
         from .navegador import Bloqueio
 
         with Navegador(visivel=True, ao_avancar=avisar, escondido=not mostrar_navegador, toca_musica=True) as nav_da_amazon:
-            amazon = AmazonWeb(nav_da_amazon, pasta / PASTAS[AMAZON] / "busca")
+            amazon = AmazonWeb(nav_da_amazon, pasta / PASTAS[AMAZON] / "busca", layout_novo=True)
             try:
                 fila = buscar_na_amazon(amazon, pedido, titulos, avisar)
+                if not fila:
+                    # Nunca "0 músicas" calado: pode ser a página que não carregou ou o site que mudou.
+                    coleta.avisos.append(f"Amazon Music: nenhuma das {len(titulos)} buscas trouxe música do artista com o mesmo "
+                                         "título; conferir à mão no site (pode ser mudança no site da Amazon)")
                 fonogramas_da_amazon(amazon, pedido, fila, pasta / PASTAS[AMAZON], avisar, coleta.fonogramas)
                 coleta.feitas.append(AMAZON)
             except (Bloqueio, captura.PaginaTraduzida) as e:
                 coleta.paradas[AMAZON] = str(e)
                 coleta.avisos.append(f"Amazon Music: a coleta parou ({e}); o que foi lido até ali fica")
-            if not nav_da_amazon.chrome:
+            # Só quando o navegador chegou a abrir (com tudo já guardado ele não abre, e `chrome` fica False).
+            if nav_da_amazon._pagina is not None and not nav_da_amazon.chrome:
                 coleta.avisos.append("Amazon Music: o Google Chrome não está instalado neste computador; os prints saíram sem a "
                                      "música tocando")
     if "claro" in pedidas and titulos:
@@ -1584,8 +1640,11 @@ def salvar(coleta: Coleta, pasta_do_caso, parcial=False, agora=None) -> dict:
 class Andamento:
     """A barra de progresso da coleta por selo: as mesmas respostas do `andamento.Andamento` (a tela é a mesma)."""
 
+    # Na ordem em que `_executar` começa cada plataforma: a barra só anda para a frente. "Prints" é o da Deezer, o
+    # último passo (os da Apple saem no meio, e a barra pulava para o fim, com a Amazon ainda na fila).
     ETAPAS = [("deezer", "Deezer", 0.25), ("apple", "Apple Music", 0.2), ("tidal", "Tidal", 0.2), ("youtube", "YouTube", 0.4),
-              ("spotify", "Spotify", 0.4), ("amazon", "Amazon Music", 0.4), ("claro", "Claro Música", 0.4), ("prints", "Prints", 0.15)]
+              ("ytmusic", "YouTube Music", 0.4), ("spotify", "Spotify", 0.4), ("amazon", "Amazon Music", 0.4),
+              ("claro", "Claro Música", 0.4), ("prints", "Prints", 0.15)]
     _CONTAGEM = re.compile(r"(\d+)\s*/\s*(\d+)\s*$")
 
     def __init__(self, plataformas, agora=time.monotonic):
@@ -1607,10 +1666,12 @@ class Andamento:
         texto = str(texto)
         self.detalhe = self._CONTAGEM.sub(lambda m: f"{m[1]} de {m[2]}", texto)
         nome, _, resto = texto.partition(": ")
-        if "print" in resto:
+        if "print" in resto and nome.strip().lower() == "deezer":
             chave = "prints"
         else:
             chave = next((e[0] for e in self._etapas if e[1].lower() == nome.strip().lower()), None)
+            if chave is None and nome.strip().lower() == "youtube":  # só o YouTube Music pedido: a busca é dele
+                chave = next((e[0] for e in self._etapas if e[0] == "ytmusic"), None)
         if chave is None:
             return
         indice = next(i for i, e in enumerate(self._etapas) if e[0] == chave)

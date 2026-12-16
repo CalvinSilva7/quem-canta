@@ -355,6 +355,36 @@ artistas do selo não entram.
   campo "Gravadora" não foi testada**). **A coleta inteira não foi rodada** (são horas, por causa do ritmo de uma
   página a cada 5 a 10 s).
 
+- **0.5.84 (16/12/2026): Amazon e Tidal que não rodaram, e o YouTube Music.** Na coleta completa de 15/12 (outro
+  computador, 0.5.83, ~3 h) o Tidal ficou de fora porque o arquivo `chaves-tidal.txt` não estava na pasta de dados
+  daquele computador (lá é `C:\Quem Canta`), e a Amazon leu 0 músicas sem aviso. Causa na Amazon: o site está
+  trocando de versão e, **por sessão do navegador**, às vezes vem a nova (sem os componentes `music-*`): a busca lista
+  as músicas como links "/tracks/<faixa>?do=play", sem o álbum; o álbum lista as faixas como botões com o título e
+  "Faixa N" (com o mouse por cima, "Reproduzir faixa N"; tocando, "Pausar faixa N"), sem o código da faixa; a linha
+  "℗© 2001 Selo" continua no fim. Num teste aqui, 5 de 9 sessões vieram na versão nova. Agravantes: a busca vazia
+  ficava guardada (a 2ª rodada repetiu o "nada" em 5 s) e o aviso "Chrome não instalado" saía sem o navegador ter
+  aberto. Corrigido: `AmazonWeb(layout_novo=True)` (só a coleta por selo) lê as duas versões (a faixa achada no site
+  novo é aberta pela página dela, que tem o link do álbum; no álbum novo, a faixa é a única linha com o mesmo título,
+  senão "verificar manualmente"; toca pelo "Reproduzir faixa N" e confere "Pausar faixa N" com o tempo do áudio
+  andando); busca vazia não é guardada (vale para a coleta de prints também); "nenhuma busca trouxe música" vira
+  aviso; o aviso do Chrome só sai se o navegador abriu. **A coleta de prints (menu da faixa na Amazon pelo site) ainda
+  não lê a versão nova**: nela, a busca do site novo não traz candidato.
+- Título com ou sem artigo no começo ("O Baile..." numa plataforma, "Baile..." na outra) é a mesma música (`mesmo_titulo`,
+  nas buscas do Spotify, Amazon, Claro e YouTube).
+- **YouTube Music (pedido do dono, 16/12/2026):** quando a música tem o item "Créditos", a janela "Créditos da música"
+  traz "Metadados de música fornecidos por: 2007 Selo" (foto do dono). Plataforma própria (`ytmusic`, sigla "Ym",
+  pasta `youtube-music`), com os mesmos vídeos que a busca do YouTube acha; a leitura e o print são os da coleta de
+  prints (`ytmusic.YouTubeMusic.ler`, janela de créditos, música pausada). Sem o item de créditos ou com erro:
+  "verificar manualmente".
+- A barra de progresso da aba seguia uma ordem diferente da coleta: os prints da Apple (no meio) faziam a barra pular
+  para "Prints", e a Amazon aparecia como concluída sem ter rodado. Agora segue a ordem de `_executar`, e "Prints" é o
+  da Deezer.
+- Teste real (Windows, 16/12/2026, o caso de 15/12, Deezer limitada a 2 álbuns, janela escondida, 35 min): Amazon 22
+  músicas, 17 com o selo e print, todas com a música tocando, todas na **versão nova** do site (a antiga não apareceu
+  nessa sessão; ela foi validada na 0.5.83); YouTube Music 44, 34 com o selo e print, 3 de outro titular, 3 sem o item
+  de créditos e 4 em que o player não confirmou a faixa; Tidal (pela API, com as chaves) 55, 43 com o selo e print e 12
+  "verificar manualmente" (a linha da faixa não apareceu na página do álbum em 30 s).
+
 ### 4.3 Desligar no fim da coleta e o registro da coleta (0.5.73, 03/11/2026)
 Pedido do dono: o pessoal deixa o computador ligado à noite para a coleta, e ele tem de desligar sozinho no fim.
 `creditos/desligamento.py`, ligado pela caixinha **Desligar o computador quando a coleta terminar** (Coleta de prints).

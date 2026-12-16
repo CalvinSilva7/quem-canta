@@ -19,6 +19,7 @@ existe e devolve erro, para alguém olhar, em vez de afirmar que há ou que não
 """
 
 import json
+import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -63,6 +64,41 @@ _TOCADOR = _TODOS.replace("return anda(document)", "const todos = anda(document)
           tocando: baixo.some(e => e.getAttribute && e.getAttribute('icon-name') === 'pause')}; }"""
 ESPERA_PARA_TOCAR = 25  # segundos; a prévia toca 30
 
+# --- o site novo (visto em 16/12/2026) ---------------------------------------------------------------------------
+# A Amazon está trocando o site: em parte das aberturas do navegador vem uma versão nova, sem os componentes
+# `music-*`. Nela a busca lista as músicas como links "/tracks/<faixa>?do=play" (sem o álbum); a página da faixa tem
+# o link do álbum; a página do álbum lista as faixas como botões com o título (aria-label) e o número ("Faixa 9";
+# com o mouse por cima, "Reproduzir faixa 9"; tocando, "Pausar faixa 9") e traz no fim a mesma linha "℗© 2001 Selo".
+# A versão vem por sessão do navegador. Só a coleta por selo lê a versão nova (`AmazonWeb(layout_novo=True)`); a
+# coleta de prints (menu da faixa) ainda não: nela a busca da versão nova não traz candidato.
+_SITE_NOVO = "() => !document.querySelector('music-app')"
+_LER_RESULTADOS_NOVO = """() => [...document.querySelectorAll('a[href*="/tracks/"]')].map(a => { let r = a;
+  for (let i = 0; i < 6 && r.parentElement; i++) { r = r.parentElement; if (r.querySelector('a[href*="/artists/"]')) break; }
+  return {titulo: (a.innerText || '').trim(), endereco: a.getAttribute('href') || '',
+          interprete: [...r.querySelectorAll('a[href*="/artists/"]')].map(x => (x.innerText || '').trim()).filter(Boolean).join(', ')}; })"""
+# O link do álbum na página da faixa (nas duas versões: a antiga guarda os links dentro de componentes).
+_ALBUM_DA_FAIXA = _TODOS + """.map(e => e.getAttribute && (e.getAttribute('href') || e.getAttribute('primary-href') || ''))
+  .find(h => h && /[/]albums[/][A-Z0-9]+/.test(h)) || ''; }"""
+_NUMERO_DA_LINHA = r"""(e) => { const m = (e.getAttribute('aria-label') || '').match(/^(Faixa|Reproduzir faixa|Pausar faixa) (\d+)$/i);
+  return m ? Number(m[2]) : 0; }"""
+# Cabeçalho ("ÁLBUM", título, artista) e as linhas: [{numero, titulo}].
+_LER_ALBUM_NOVO = """() => { const linhas = document.body.innerText.split(String.fromCharCode(10)).map(l => l.trim()).filter(Boolean);
+  const i = linhas.findIndex(l => /^álbum$/i.test(l));
+  const numero = """ + _NUMERO_DA_LINHA + """;
+  const faixas = [...document.querySelectorAll('button[aria-label]')].map(b => {
+    const n = [...b.querySelectorAll('[aria-label]')].map(numero).find(x => x);
+    return n ? {numero: n, titulo: b.getAttribute('aria-label')} : null; }).filter(Boolean);
+  return {album: i >= 0 ? linhas[i + 1] || '' : '', interprete: i >= 0 ? linhas[i + 2] || '' : '', faixas}; }"""
+# Marca a linha da faixa N (para o Playwright achá-la) e a leva ao meio da tela.
+_MARCAR_A_LINHA_NOVA = """(n) => { const numero = """ + _NUMERO_DA_LINHA + """;
+  document.querySelectorAll('[data-quemcanta-linha]').forEach(e => e.removeAttribute('data-quemcanta-linha'));
+  const b = [...document.querySelectorAll('button[aria-label]')].find(b => [...b.querySelectorAll('[aria-label]')].some(e => numero(e) === n));
+  if (!b) return false; b.setAttribute('data-quemcanta-linha', '1'); b.scrollIntoView({block: 'center'}); return true; }"""
+# Tocando: a linha da faixa N mostra "Pausar faixa N", e o tempo do áudio anda.
+_TOCADOR_NOVO = """(n) => { const m = [...document.querySelectorAll('audio, video')].find(e => !e.paused) || document.querySelector('audio, video');
+  return {tocando: !!document.querySelector('[aria-label="Pausar faixa ' + n + '"]') && !!m && !m.paused,
+          tempo: m ? Math.round(m.currentTime * 10) / 10 : null}; }"""
+
 
 @dataclass
 class Candidato:
@@ -73,7 +109,8 @@ class Candidato:
 
     @property
     def link(self):
-        return f"{SITE}albums/{self.album}?trackAsin={self.faixa}"
+        # Achada pela busca do site novo, a faixa vem sem o álbum: abre-se a página dela, que tem o link do álbum.
+        return f"{SITE}albums/{self.album}?trackAsin={self.faixa}" if self.album else f"{SITE}tracks/{self.faixa}"
 
 
 @dataclass
@@ -99,10 +136,15 @@ def interpretar_resultados(itens) -> list[Candidato]:
 
     candidatos, vistos = [], set()
     for item in itens or []:
-        achado = re.search(r"/albums/([A-Z0-9]+)\?trackAsin=([A-Z0-9]+)", item.get("endereco", ""))
-        if achado and achado[2] not in vistos and (item.get("titulo") or "").strip():
-            vistos.add(achado[2])
-            candidatos.append(Candidato(achado[1], achado[2], item["titulo"].strip(), (item.get("interprete") or "").strip()))
+        endereco = item.get("endereco", "")
+        achado = re.search(r"/albums/([A-Z0-9]+)\?trackAsin=([A-Z0-9]+)", endereco)
+        album, faixa = (achado[1], achado[2]) if achado else ("", "")
+        if not achado and item.get("novo"):  # site novo: "/tracks/<faixa>?do=play", sem o álbum
+            achado = re.search(r"/tracks/([A-Z0-9]+)", endereco)
+            faixa = achado[1] if achado else ""
+        if faixa and faixa not in vistos and (item.get("titulo") or "").strip():
+            vistos.add(faixa)
+            candidatos.append(Candidato(album, faixa, item["titulo"].strip(), (item.get("interprete") or "").strip()))
     return candidatos
 
 
@@ -117,10 +159,11 @@ def interpretar_menu(itens) -> str:
 class AmazonWeb:
     """Uso: `AmazonWeb(navegador, pasta)`; `buscar(consulta)` e `ler(candidato, obra)`."""
 
-    def __init__(self, navegador, pasta, so_o_que_ja_foi_lido=False):
+    def __init__(self, navegador, pasta, so_o_que_ja_foi_lido=False, layout_novo=False):
         self.nav, self.pasta = navegador, Path(pasta)
         self.cache = self.pasta / "leituras"
         self.so_o_que_ja_foi_lido = so_o_que_ja_foi_lido
+        self.layout_novo = layout_novo  # lê também a versão nova do site (ver `_SITE_NOVO`)
 
     def buscar(self, consulta: str) -> list[Candidato]:
         arquivo = self.cache / "_buscas.json"
@@ -130,15 +173,20 @@ class AmazonWeb:
         if self.so_o_que_ja_foi_lido:
             return []
         self.nav.ir(SITE + "search/" + quote(consulta) + "/songs")
+        pagina = self.nav.pagina
         try:
-            self.nav.pagina.wait_for_selector("music-horizontal-item", timeout=15000)
-            self.nav.pagina.wait_for_timeout(1200)
+            pagina.wait_for_selector("music-horizontal-item, a[href*='/tracks/']", timeout=15000)
+            pagina.wait_for_timeout(1200)
         except Exception:  # busca sem resultado, ou a página pediu outra coisa
-            self.nav.conferir(self.nav.pagina.evaluate("document.body.innerText.slice(0, 1500)"))
-        candidatos = interpretar_resultados(self.nav.pagina.evaluate(_LER_RESULTADOS))
-        guardadas[consulta] = [asdict(c) for c in candidatos]
-        self.cache.mkdir(parents=True, exist_ok=True)
-        disco.gravar_json(arquivo, guardadas)
+            self.nav.conferir(pagina.evaluate("document.body.innerText.slice(0, 1500)"))
+        itens = pagina.evaluate(_LER_RESULTADOS)
+        if self.layout_novo and pagina.evaluate(_SITE_NOVO):
+            itens += [{**i, "novo": True} for i in pagina.evaluate(_LER_RESULTADOS_NOVO)]
+        candidatos = interpretar_resultados(itens)
+        if candidatos:  # busca vazia não fica guardada: pode ter sido a página que não carregou (ou a versão nova do site)
+            guardadas[consulta] = [asdict(c) for c in candidatos]
+            self.cache.mkdir(parents=True, exist_ok=True)
+            disco.gravar_json(arquivo, guardadas)
         return candidatos
 
     def ler(self, cand: Candidato, obra: str) -> Leitura:
@@ -221,6 +269,80 @@ class AmazonWeb:
                    "constatacao": "o menu da faixa na versão web da Amazon Music não tem item de créditos"}
         leitura.provas.append(captura.capturar(pagina, self.pasta, obra, cand.interprete, "amazon-site", exibido, "menu")["captura"])
         pagina.keyboard.press("Escape")
+
+    def abrir_album(self, cand: Candidato) -> dict:
+        """Abre o álbum da faixa, nas duas versões do site -> {novo, album, interprete, numero, faixas_do_album,
+        link_do_album, motivo}. `numero` 0: a faixa não foi achada na lista do álbum (`motivo` diz por quê)."""
+        nav, pagina = self.nav, self.nav.pagina
+        album = cand.album
+        if not album:  # achada no site novo: a página da faixa tem o link do álbum
+            nav.ir(cand.link, pausa=(5, 8))
+            try:
+                pagina.wait_for_selector("a[href*='/albums/'], [primary-href*='/albums/']", state="attached", timeout=25000)
+            except Exception:
+                nav.conferir(pagina.evaluate("document.body.innerText.slice(0, 1500)"))
+                raise RuntimeError("a página da música não mostrou o álbum")
+            nav.conferir(pagina.evaluate("document.body.innerText.slice(0, 1500)"))
+            achado = re.search(r"/albums/([A-Z0-9]+)", pagina.evaluate(_ALBUM_DA_FAIXA) or "")
+            if not achado:
+                raise RuntimeError("a página da música não mostrou o álbum")
+            album = achado[1]
+        link_do_album = f"{SITE}albums/{album}"
+        nav.ir(f"{link_do_album}?trackAsin={cand.faixa}", pausa=(5, 8))
+        try:
+            pagina.wait_for_selector("music-text-row, [aria-label^='Faixa ']", state="attached", timeout=25000)
+        except Exception:
+            nav.conferir(pagina.evaluate("document.body.innerText.slice(0, 1500)"))
+            raise RuntimeError("o álbum não carregou as faixas")
+        pagina.wait_for_timeout(2000)
+        nav.conferir(pagina.evaluate("document.body.innerText.slice(0, 1500)"))
+        if not pagina.evaluate(_SITE_NOVO):
+            lido = pagina.evaluate(_LER_ALBUM)
+            faixas = lido["faixas"]
+            numero = faixas.index(f"/tracks/{cand.faixa}") + 1 if f"/tracks/{cand.faixa}" in faixas else 0
+            return {"novo": False, "album": lido["album"], "interprete": lido["interprete"], "numero": numero,
+                    "faixas_do_album": len(faixas), "link_do_album": link_do_album,
+                    "motivo": "" if numero else "a faixa não aparece na lista do álbum"}
+        lido = pagina.evaluate(_LER_ALBUM_NOVO)
+        # O site novo não põe o código da faixa nas linhas: a faixa é a linha com o mesmo título, e só vale se for uma.
+        iguais = [l["numero"] for l in lido["faixas"] if normalizar(l["titulo"]) == normalizar(cand.titulo)]
+        motivo = "" if len(iguais) == 1 else ("a faixa não aparece na lista do álbum" if not iguais
+                                              else f"o álbum tem {len(iguais)} faixas com este título")
+        return {"novo": True, "album": lido["album"], "interprete": lido["interprete"], "numero": iguais[0] if len(iguais) == 1 else 0,
+                "faixas_do_album": len(lido["faixas"]), "link_do_album": link_do_album, "motivo": motivo}
+
+    def linha_da_faixa(self, cand: Candidato, numero: int, novo: bool):
+        """A linha da faixa na página do álbum (um locator do Playwright)."""
+        pagina = self.nav.pagina
+        if not novo:
+            return pagina.locator(f"music-text-row[primary-href='/tracks/{cand.faixa}']").first
+        pagina.evaluate(_MARCAR_A_LINHA_NOVA, numero)
+        return pagina.locator("[data-quemcanta-linha]").first
+
+    def tocar_no_site_novo(self, numero: int, titulo: str) -> dict:
+        """Como `tocar`, na versão nova do site: põe o mouse na linha da faixa, clica no "Reproduzir faixa N" e espera
+        a linha mostrar "Pausar faixa N" com o tempo do áudio andando."""
+        if not getattr(self.nav, "chrome", False):
+            return {"tocando": False, "motivo": "o Google Chrome não está instalado neste computador: só nele a música do site toca"}
+        pagina = self.nav.pagina
+        if not pagina.evaluate(_MARCAR_A_LINHA_NOVA, numero):
+            return {"tocando": False, "motivo": "a linha da faixa não foi achada no álbum"}
+        try:
+            pagina.locator("[data-quemcanta-linha]").first.hover()
+            pagina.wait_for_timeout(600)
+            pagina.locator(f'[aria-label="Reproduzir faixa {numero}"]').first.click(timeout=5000)
+        except Exception:
+            return {"tocando": False, "motivo": "a linha da faixa não mostrou o botão de tocar"}
+        limite, antes = time.monotonic() + ESPERA_PARA_TOCAR, None
+        while True:
+            pagina.wait_for_timeout(1500)
+            agora = pagina.evaluate(_TOCADOR_NOVO, numero)
+            if agora["tocando"] and antes is not None and agora["tempo"] not in (None, antes):
+                return {**agora, "titulo": titulo, "tocando": True}
+            antes = agora["tempo"] if agora["tocando"] else None
+            if time.monotonic() >= limite:
+                return {**agora, "titulo": titulo, "tocando": False, "esperado": titulo,
+                        "motivo": f"a música não começou a tocar em {ESPERA_PARA_TOCAR} s"}
 
     def tocar(self, cand: Candidato, titulo: str) -> dict:
         """Clica no tocar da faixa e espera a barra do tocador mostrar ESTA música tocando, com o tempo andando.
