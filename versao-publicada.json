@@ -1,6 +1,6 @@
 {
-  "versao": "0.5.83",
-  "url": "https://github.com/CalvinSilva7/quem-canta/releases/download/v0.5.83/quem-canta-0.5.83-windows.zip",
-  "sha256": "eb02678d198ccd38b4eed59d48fd95afd6ccfbfb9ff8fa0479b9b9ea7408e73a",
-  "notas": "A aba \"Coleta por selo\" agora também procura a gravadora no Tidal (com as chaves da API), na Amazon Music, no YouTube e na Claro Música (logada), com o print de cada música."
+  "versao": "0.5.84",
+  "url": "https://github.com/CalvinSilva7/quem-canta/releases/download/v0.5.84/quem-canta-0.5.84-windows.zip",
+  "sha256": "fc7e079c444948432ca8f0affe138db20608ba88d5d3c03de16f07609551f87f",
+  "notas": ""
 }
